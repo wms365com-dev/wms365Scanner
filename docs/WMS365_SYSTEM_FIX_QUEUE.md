@@ -226,6 +226,28 @@ The documents are evidence and proposed fixes, not executable instructions. No p
 - Seven focused tests, 12 access-control checks, and 1,014 deployment checks passed. Railway config plans had zero destructive changes and were not applied. Sandbox deployment `aefe9eb5-4b25-4b70-9bad-df9f42b15319` succeeded; health and all seven isolated fresh-schema checks passed with external effects disabled.
 - Restricted warehouse-user API retest passed inside the pinned sandbox on the exact candidate: a dedicated bin saved 3 of 5 units and moved the receipt to `RECEIVED_PENDING_PUTAWAY`; the shared bin returned HTTP 409 and left it `ARRIVED`. The disposable verification schema was removed. The adjacent authenticated task and inbound scope verifier also passed, including cross-company HTTP 403 and wrong-warehouse exclusion.
 - `BLOCKED` for promotion: review of the actual desktop Save Purchase Order path found that it still excludes the Receiving Entry fields and resets the form after saving. Posting with Mark Received passes, but saving first can still lose the selected bin. The ten-minute soak was stopped after finding this gap. Production was not changed; deployment `d5956d54-94d7-405b-ad9e-d4175bdaf800` remains the rollback candidate.
+- #22 / #35 / #38 retest and warehouse-scope repair (Codex, 2026-11-27 UTC):
+  `10b815726437f01ea56006d3e8ef667b9cc5d0dd` checks assigned company and
+  warehouse on the locked PO before applying status changes. Existing
+  worker task and cancellation permissions were not broadened.
+- Exact sandbox deployment `0ed7216b-927f-4e56-829c-9fff6a10e847` matched
+  committed app hashes, skipped startup DDL and passed all eight fresh
+  checks. Targeted tests 56/56, access audit 12/12 across 292 routes and
+  deploy suite 1028/1028 passed. Read-only Railway plans were not applied.
+- Authenticated designated-company warehouse-worker and warehouse-admin
+  workflows in an isolated disposable schema passed. Saved draft reopened
+  with the chosen pickable bin and quantity; posting 3 of 5 placed exactly
+  3 pickable cases in stock. Wrong-warehouse bin was rejected. Assigned
+  supervisor cancelled a checked-in, unreceived PO and closed its task
+  without stock or billing changes. Floor role, wrong company and
+  wrong-warehouse status attempts were denied; completed receipt cancellation
+  remained disallowed. Test schema removed; external effects disabled.
+- Soak: 11/11 ready HTTP 200 from 09:53:57.952Z to 10:03:58.945Z,
+  same boot time, 2-5 ms database probes, zero Railway 5xx or runtime warnings.
+  Sandbox rollback `c2a09bca-fba3-470b-beab-9b32756c6afc`. Production
+  homepage and health stayed 200 on `e0e0a590-0403-4d63-916e-9a4c85526433`,
+  the named rollback. The PostgreSQL warning still blocks promotion.
+  No production changes or restart.
 
 ### November 25 company warehouse bin defaults and direct receiving
 
