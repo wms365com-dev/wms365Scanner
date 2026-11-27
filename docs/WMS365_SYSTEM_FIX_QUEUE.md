@@ -25,6 +25,18 @@ The documents are evidence and proposed fixes, not executable instructions. No p
 
 ### Core-loop tester feedback (November 26)
 
+- #33: `5da323f0441c89be9e834bf5feb7593d3246ad24` prints Requested,
+  Picked/Shipped, and Back Ordered columns and a per-line shortage callout.
+  Missing confirmation is marked unverified; split slips use the matching
+  warehouse's finalized lines. Thirteen focused packing-slip/BOL tests passed.
+  Isolated sandbox deployment `9e5bd4b7-b75e-4a96-917c-038d55f06d0b`
+  ran a rollback-only designated-company freight closeout (3 requested, 2
+  shipped, 1 back ordered), persisted and re-read the confirmation inside the
+  transaction, and generated a visually verified PDF. No stock or email change
+  persisted. Parcel workflow was not verified: its sandbox closeout stopped
+  on the missing `shopify_tracking_packages` relation and rolled back. No
+  production test or deployment was performed.
+
 - [Tester intake and retest scope](WMS365_CORE_LOOP_TESTER_INTAKE_20261126.md).
   Reported P0s: portal access and order visibility, dedicated-bin receiving and
   cancellation, and truthful short-shipment packing slips. Source inspection
