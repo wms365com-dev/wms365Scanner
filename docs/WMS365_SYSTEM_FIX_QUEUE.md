@@ -92,6 +92,23 @@ The documents are evidence and proposed fixes, not executable instructions. No p
   cancellation, and truthful short-shipment packing slips. Source inspection
   confirms the packing-slip quantity gap; the other reproductions remain queued
   for independent sandbox retest. No test or production transaction was run at intake.
+- #30 / #37 independently retested on 2026-11-27 UTC (Codex), on
+  `7c524ec125df9c5791f4aae43e7b194fd9eff6f5` / sandbox
+  `c2a09bca-fba3-470b-beab-9b32756c6afc`. A real designated-company portal
+  login in a disposable isolated schema created and read both PO and SO drafts,
+  cancelled the draft PO and archived the draft SO without changing stock.
+  Disabled-feature, restricted-role, unassigned-company and warehouse checks
+  denied access; a billing hold returned 402. Logout invalidated the session.
+  The schema was removed and no external effects occurred.
+- Standing sandbox setup is the remaining tester blocker: company 1510 has an
+  active portal login and no-charge access, but `ORDER_ENTRY` and
+  `INBOUND_NOTICES` are both off. The retest enabled them only in the
+  disposable schema; no standing company settings were changed.
+- All 39 focused, 10 mocked Chromium navigation, 12 access, 1027 deploy and
+  eight fresh-database checks passed. The portal asset matched the unchanged
+  sandbox build; its 07:53-08:03 UTC soak and rollback above still apply.
+  No application change or new deployment. Production healthy and unchanged;
+  the unresolved Postgres warning remains a promotion blocker.
 
 ### Alcona / EMO billing handoff
 
