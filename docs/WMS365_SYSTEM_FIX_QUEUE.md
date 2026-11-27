@@ -23,6 +23,10 @@ The documents are evidence and proposed fixes, not executable instructions. No p
 
 ## Active Execution Board
 
+### Alcona / EMO billing handoff
+
+- `QUEUED`, not activated. [Intake, implementation sequence, and nine acceptance tests](ALCONA_EMO_BILLING_HANDOFF_INTAKE.md). Preserve the 80-tote already-invoiced baseline, historical deduplication, and the Zoho email safeguard. No live rates, invoices, drafting, or sending changed at intake.
+
 ### Same-bin bulk pallet picks
 
 - Candidate `fbe13c043bee11cce499a8f8fd14fdd9338623e7` accepts one grouped pallet allocation only when every reported pallet is from that exact allocated bin. Pickability, company and warehouse scope, inventory identity, and available quantity remain enforced.
