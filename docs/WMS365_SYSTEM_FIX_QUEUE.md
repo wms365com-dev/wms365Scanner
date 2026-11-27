@@ -41,7 +41,31 @@ The documents are evidence and proposed fixes, not executable instructions. No p
 - Move Item and Full BIN Move: picker repair candidate. Partial desktop bin
   input no longer clears on each keystroke, both forms can explicitly open
   the scoped picker, and destination selection requires a valid source.
-  Verify complete move and isolation in customer-sandbox before promotion.
+  Independently verified in customer-sandbox; production promotion blocked.
++- Moves picker retest, 2026-11-27 UTC (Codex): reviewed exact commit
+  `39b58ad2af082ecc6521ef871c398c8d439c2f00`, sandbox deployment
+  `c2dedf5f-5f3d-41d4-ade6-fea62585ea89`. Deployed HTML/server hashes
+  matched the clean archive. The 12 focused checks, access-control audit,
+  1,030 deploy tests and eight fresh-schema controls passed. Chromium
+  exercised both pickers at 1440x900 and 390x844 with synthetic stock.
+- Authenticated designated-company warehouse worker moved 2 units, then
+  all 3 remaining units to the same valid destination. Both requests returned
+  HTTP 200; retrying the item move did not repeat it. Unassigned company
+  and warehouse requests returned 403 on both routes, unauthorized stock
+  stayed unchanged, and the disposable sandbox schema was removed.
+  The first workflow fixture used nonmatching warehouse prefixes and was
+  rejected. Correcting only the fixture produced the pass.
+- Read-only plans showed non-destructive source/build-setting differences and
+  unmanaged variables; neither was applied. Sandbox startup skipped DDL.
+  Railpack's only build warning was the caching-disabled performance notice.
+- Soak passed 11/11 ready probes from 15:40:04.390Z to 15:50:08.650Z
+  with the same boot timestamp (15:38:51.287Z) and 3-8 ms database probes.
+  Railway independently recorded 12 ready responses including the fresh
+  schema gate, no upstream errors, and no runtime faults or service warnings.
+  Sandbox rollback: `0ed7216b-927f-4e56-829c-9fff6a10e847` (`10b8157`).
+  Production homepage and health both returned 200 on named rollback
+  `e0e0a590-0403-4d63-916e-9a4c85526433` (`c89a86b`). The unexplained
+  production PostgreSQL warning remains a blocker; no promotion or restart.
 - #42-#45 follow-up: investigate standing portal PO entitlement separately
   from receiving and worker role permissions; the prior sandbox check found
   `INBOUND_NOTICES` off for the designated test company. Separately reproduce
