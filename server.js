@@ -30214,8 +30214,9 @@ function pdfSafeText(value) {
         .trim();
 }
 
-function pdfEscapeText(value) {
-    return pdfSafeText(value).replace(/\\/g, "\\\\").replace(/\(/g, "\\(").replace(/\)/g, "\\)");
+function pdfEscapeText(value, preserveSpaces = false) {
+    const text = preserveSpaces ? String(value ?? "").replace(/[^\x20-\x7E]/g, " ").trimEnd() : pdfSafeText(value);
+    return text.replace(/\\/g, "\\\\").replace(/\(/g, "\\(").replace(/\)/g, "\\)");
 }
 
 function wrapPdfText(value, width = 92) {
@@ -30259,7 +30260,7 @@ function paginateSimpleTextPdfLines(lines = []) {
 
 function buildSimpleTextPdfBuffer(lines = [], options = {}) {
     const { pages, pageWidth, pageHeight, marginX, marginTop, lineHeight } = paginateSimpleTextPdfLines(lines);
-    return buildSimpleTextPdfPagesBuffer(pages, { pageWidth, pageHeight, marginX, marginTop, lineHeight, barcodeText: options.barcodeText || "" });
+    return buildSimpleTextPdfPagesBuffer(pages, { pageWidth, pageHeight, marginX, marginTop, lineHeight, barcodeText: options.barcodeText || "", preserveSpaces: options.preserveSpaces === true });
 }
 
 function scopePortalOrderToFulfillmentLocationIds(order = {}, fulfillmentLocationIds = []) {
@@ -30341,7 +30342,7 @@ function buildSimpleTextPdfPagesBuffer(inputPages = [], options = {}) {
         pageLines.forEach((line, lineIndex) => {
             const y = pageHeight - marginTop - (lineIndex * lineHeight);
             operations.push(`1 0 0 1 ${marginX} ${y} Tm`);
-            operations.push(`(${pdfEscapeText(line)}) Tj`);
+            operations.push(`(${pdfEscapeText(line, options.preserveSpaces === true)}) Tj`);
         });
         operations.push("ET");
         if (barcodeText) {
@@ -33631,6 +33632,17 @@ function buildPortalOrderPackingSlipPdfAttachment(order, { fulfillmentGroup = nu
     const slipLocation = selectedGroup?.location || null;
     const slipLines = selectedGroup?.lines || order.lines || [];
     const isSplitSlip = Boolean(fulfillmentGroup && groupCount > 1);
+    const isShipped = normalizeText(order.status) === "SHIPPED";
+    const warehouseScoped = Boolean(selectedGroup && (isSplitSlip || order.warehouseAccessScoped));
+    const warehouseId = String(selectedGroup?.location?.id || "");
+    const shippedWarehouses = (order.warehouseShipments || []).filter((shipment) =>
+        warehouseId && String(shipment.warehouse?.id || "") === warehouseId && normalizeText(shipment.status) === "SHIPPED"
+    );
+    const confirmations = warehouseScoped
+        ? (shippedWarehouses.length === 1 ? shippedWarehouses[0].lines : [])
+        : order.shipmentLines;
+    const confirmedByLine = new Map((confirmations || []).map((line) => [String(line.orderLineId), line]));
+    const orderedByLine = new Map((order.lines || []).map((line) => [String(line.id), line.quantity]));
     const slipLabel = slipLocation
         ? `${getFulfillmentLocationDisplayName(slipLocation, { accountName: order.accountName })}${isSplitSlip ? ` (${groupIndex + 1} of ${groupCount})` : ""}`
         : "";
@@ -33653,20 +33665,40 @@ function buildPortalOrderPackingSlipPdfAttachment(order, { fulfillmentGroup = nu
     if (slipLocation && hasFulfillmentLocationDocumentDetails(slipLocation)) {
         appendPortalOrderShipFromSection(lines, [{ location: slipLocation, label: slipLabel }], { includeLocationNumbers: false, accountName: order.accountName });
     }
-    lines.push("", "Items:", "SKU                 QTY            DESCRIPTION", "------------------- -------------- -----------------------------------------------");
+    lines.push("", "Items:", "SKU                 REQUESTED   PICKED/SHIPPED  BACK ORDERED  DESCRIPTION",
+        "------------------- ----------- --------------- ------------- ------------------------");
+    if (!isShipped) lines.push("Pre-shipment: shipped and back-ordered quantities are not confirmed.");
+    const shortages = [];
     slipLines.forEach((line) => {
-        const prefix = `${pdfSafeText(line.sku).slice(0, 19).padEnd(19)} ${pdfSafeText(formatTrackedQuantity(line.quantity, line.trackingLevel)).slice(0, 14).padEnd(14)} `;
-        const descriptionLines = wrapPdfText(line.description || "", 47);
+        const lineId = String(line.id || line.orderLineId || "");
+        const confirmation = lineId ? confirmedByLine.get(lineId) : undefined;
+        const requested = Number(warehouseScoped
+            ? (confirmation?.orderedQuantity ?? line.quantity)
+            : (orderedByLine.get(lineId) ?? line.quantity)) || 0;
+        const actual = confirmation?.shippedQuantity;
+        const shipped = isShipped && actual != null && actual !== "" && Number.isFinite(Number(actual)) && Number(actual) >= 0
+            ? Number(actual) : null;
+        const backOrdered = shipped == null ? null : Math.max(0, requested - shipped);
+        const format = (quantity, width) => (quantity == null ? (isShipped ? "Unverified" : "-")
+            : pdfSafeText(formatTrackedQuantity(quantity, line.trackingLevel))).slice(0, width).padEnd(width);
+        const prefix = `${pdfSafeText(line.sku).slice(0, 19).padEnd(19)} ${format(requested, 11)} ${format(shipped, 15)} ${format(backOrdered, 13)} `;
+        const descriptionLines = wrapPdfText(line.description || "", 24);
         lines.push(`${prefix}${descriptionLines[0] || ""}`);
-        descriptionLines.slice(1).forEach((descriptionLine) => lines.push(`${"".padEnd(34)}${descriptionLine}`));
+        descriptionLines.slice(1).forEach((descriptionLine) => lines.push(`${"".padEnd(prefix.length)}${descriptionLine}`));
+        if (backOrdered > 0) {
+            shortages.push(`SHORT SHIPMENT - ${line.sku}: shipped ${shipped} of ${requested}; ${backOrdered} back ordered.`);
+        } else if (isShipped && shipped == null) {
+            shortages.push(`SHIPPED QUANTITY UNVERIFIED - ${line.sku}: no confirmed quantity for this slip.`);
+        }
     });
+    if (shortages.length) lines.push("", ...shortages.flatMap((note) => wrapPdfText(note, 84)));
     const locationSegment = fulfillmentGroup
         ? `-${sanitizeFilenameSegment(fulfillmentGroup.location?.publicName || fulfillmentGroup.location?.code || `location-${(groupIndex || 0) + 1}`, "warehouse")}`
         : "";
     lines.push("", `Generated: ${new Date().toISOString()}`);
     return {
         filename: normalizeUploadFileName(`wms365-${order.orderCode || "order"}-packing-slip${locationSegment}.pdf`),
-        content: buildSimpleTextPdfBuffer(lines, { barcodeText: order.orderCode || "" }),
+        content: buildSimpleTextPdfBuffer(lines, { barcodeText: order.orderCode || "", preserveSpaces: true }),
         contentType: "application/pdf"
     };
 }
