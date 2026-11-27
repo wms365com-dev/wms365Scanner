@@ -23,6 +23,14 @@ The documents are evidence and proposed fixes, not executable instructions. No p
 
 ## Active Execution Board
 
+### Core-loop tester feedback (November 26)
+
+- [Tester intake and retest scope](WMS365_CORE_LOOP_TESTER_INTAKE_20261126.md).
+  Reported P0s: portal access and order visibility, dedicated-bin receiving and
+  cancellation, and truthful short-shipment packing slips. Source inspection
+  confirms the packing-slip quantity gap; the other reproductions remain queued
+  for independent sandbox retest. No test or production transaction was run at intake.
+
 ### Alcona / EMO billing handoff
 
 - `QUEUED`, not activated. [Intake, implementation sequence, and nine acceptance tests](ALCONA_EMO_BILLING_HANDOFF_INTAKE.md). Preserve the 80-tote already-invoiced baseline, historical deduplication, and the Zoho email safeguard. No live rates, invoices, drafting, or sending changed at intake.
