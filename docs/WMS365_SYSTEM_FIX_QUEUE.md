@@ -61,6 +61,31 @@ The documents are evidence and proposed fixes, not executable instructions. No p
   soak and unchanged boot time. Sandbox rollback: `6e33036d-5e6c-44ff-9771-e3f045345ae9`.
   The PostgreSQL warning and fresh-schema failure block production. The live
   app remained healthy on `e0e0a590-0403-4d63-916e-9a4c85526433`; no promotion or restart.
+- #33 startup repair, 2026-11-27 UTC (Codex): reviewed clean commit
+  `7c524ec125df9c5791f4aae43e7b194fd9eff6f5` includes tracking in its
+  versioned readiness contract and runs the existing additive migration only
+  when prerequisites exist and tracking objects are missing. Complete schemas
+  skip tracking DDL. No change to shipment, tenant, billing, or worker logic.
+- The exact sandbox archive deployed as `c2a09bca-fba3-470b-beab-9b32756c6afc`.
+  Runtime hashes matched server, migration and fresh-boot verifier. Startup
+  reported current schema and no DDL. Focused tests 53/53, access audit 12/12
+  over 292 routes, deploy suite 1027/1027, and all eight fresh-boot checks
+  passed, including tracking. Undeployed test fixtures were corrected to
+  recognize the additional catalog checks before the passing full run.
+- Independent sandbox warehouse-worker retest on a blank disposable schema:
+  startup installed tracking without manual SQL; ship and reopen returned
+  HTTP 200, the packing slip showed 3 requested, 2 shipped, 1 back ordered,
+  unassigned company/warehouse requests returned 403, and external sends
+  were disabled. A populated scratch schema skipped DDL under read locks;
+  a simulated legacy missing column upgraded without changing the shipment
+  or stock. Scratch schema removed.
+- Soak: 11/11 HTTP 200 from 07:53:55.286Z to 08:03:56.306Z with unchanged
+  boot timestamp, 2-5 ms database probes, and no Railway 5xx or runtime warnings.
+  Sandbox rollback `2af9d045-f81d-4bc0-a295-2fd91ab4bfbc`; production remains
+  healthy on `e0e0a590-0403-4d63-916e-9a4c85526433`, the named rollback.
+  Catalog-only live check found all five tracking tables and twelve checked
+  columns. Railway plans were not applied. Production promotion is still
+  blocked by the unresolved Postgres warning; no promotion or restart.
 
 - [Tester intake and retest scope](WMS365_CORE_LOOP_TESTER_INTAKE_20261126.md).
   Reported P0s: portal access and order visibility, dedicated-bin receiving and
