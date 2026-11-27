@@ -36,6 +36,12 @@ The documents are evidence and proposed fixes, not executable instructions. No p
   persisted. Parcel workflow was not verified: its sandbox closeout stopped
   on the missing `shopify_tracking_packages` relation and rolled back. No
   production test or deployment was performed.
+- #33 follow-up: applied the existing additive tracking migration
+  `20260917_shopify_tracking_sync.sql` to pinned sandbox Postgres-XihR only.
+  All five tracking tables verified; no pending outbox rows. The designated
+  company parcel short-closeout retest passed on the same sandbox build:
+  requested 3, shipped 2, back ordered 1 with the shortage callout; rolled
+  back after PDF generation. No production test, migration, or deployment.
 
 - [Tester intake and retest scope](WMS365_CORE_LOOP_TESTER_INTAKE_20261126.md).
   Reported P0s: portal access and order visibility, dedicated-bin receiving and
@@ -46,6 +52,17 @@ The documents are evidence and proposed fixes, not executable instructions. No p
 ### Alcona / EMO billing handoff
 
 - `QUEUED`, not activated. [Intake, implementation sequence, and nine acceptance tests](ALCONA_EMO_BILLING_HANDOFF_INTAKE.md). Preserve the 80-tote already-invoiced baseline, historical deduplication, and the Zoho email safeguard. No live rates, invoices, drafting, or sending changed at intake.
+- Existing entry point: Billing Ledger > Company Fee Setup configures the
+  enabled company fees used by operational completion handlers. The Finance
+  Rate Cards screen is not proof that a saved rate will be used by those
+  handlers, which resolve rates from `owner_billing_rates`.
+- Sandbox foundation verified: temporary first-item CAD 5 and additional-item
+  CAD 2 rates produced two OPEN ledger lines immediately at parcel closeout
+  for 2 shipped of 3 requested. Replay returned the same recorded lines with
+  no duplicates. Test rates, order, inventory and ledger lines rolled back;
+  no Zoho draft, invoice, or message was created. Next checks: receiving and
+  putaway event coverage, missing-rate exception visibility, and historical
+  Zoho reconciliation before any Alcona/EMO activation.
 
 ### Same-bin bulk pallet picks
 
