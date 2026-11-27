@@ -7732,7 +7732,7 @@ app.post("/api/admin/portal-inbounds/:id/status", requireMobileWorkerAction(), a
         const arrivalEmailQueued = nextStatus === "ARRIVED" && previousInboundStatus !== "ARRIVED";
         const billingEventsCreated = Array.isArray(inbound.billingEventsCreated) ? inbound.billingEventsCreated : [];
         delete inbound.billingEventsCreated;
-        res.json({ success: true, inbound, arrivalEmailQueued });
+        res.json({ success: true, inbound, arrivalEmailQueued, billingExceptions: inbound.billingExceptions || [] });
         if (arrivalEmailQueued) {
             queuePortalInboundArrivalEmail(inbound, {
                 actorLabel: req.appUser?.full_name || req.appUser?.email || "Warehouse"
@@ -13268,6 +13268,14 @@ async function createBillingEventForFee(client, accountName, feeCode, quantity, 
     }
 
     const rate = options.rateOverride == null ? fee.rate : roundBillingNumber(options.rateOverride);
+    if (options.requirePositiveRate && (!(rate > 0) || !Number.isFinite(rate))) {
+        options.billingExceptions?.push({
+            code: "MISSING_BILLING_RATE",
+            feeCode: fee.code,
+            message: `Set a positive company rate for ${fee.name} (${fee.code}). No charge was posted.`
+        });
+        return null;
+    }
     const serviceDate = normalizeDateInput(options.serviceDate) || new Date().toISOString().slice(0, 10);
     const eventKey = typeof options.eventKey === "string" && options.eventKey.trim() ? options.eventKey.trim() : null;
     const amount = roundBillingNumber(numericQuantity * rate);
@@ -13535,7 +13543,7 @@ async function createPortalInboundBillingEvents(client, inbound, options = {}) {
 
     let palletQuantity = 0;
     for (const line of Array.isArray(inbound.lines) ? inbound.lines : []) {
-        const quantity = Number(line?.receivedQuantity || line?.quantity) || 0;
+        const quantity = Number(line?.receivedQuantity ?? line?.quantity) || 0;
         if (quantity <= 0) continue;
 
         const trackingLevel = normalizeTrackingLevel(line?.trackingLevel);
@@ -13576,15 +13584,28 @@ async function createPortalInboundBillingEvents(client, inbound, options = {}) {
     const sourceRef = inbound.inboundCode || `INBOUND-${inbound.id}`;
     const reference = inbound.referenceNumber || sourceRef;
     for (const entry of grouped.values()) {
+        const isPutawayFee = entry.feeCode.startsWith("PUT_AWAY_");
+        if (options.phase === "receiving" && isPutawayFee) continue;
+        if (options.phase === "putaway" && !isPutawayFee) continue;
         const billLine = await createBillingEventForFee(client, entry.accountName, entry.feeCode, entry.quantity, {
             sourceType: "INBOUND_RECEIPT",
             sourceRef,
             reference,
-            serviceDate,
-            note: `Auto-created when purchase order ${sourceRef} was received.`,
+            serviceDate: isPutawayFee ? (options.putawayServiceDate || serviceDate) : serviceDate,
+            note: `Auto-created when purchase order ${sourceRef} was ${isPutawayFee ? "put away" : "received"}.`,
+            requirePositiveRate: true,
+            billingExceptions: options.billingExceptions,
             eventKey: `INBOUND:${inbound.id}:${entry.accountName}:${entry.feeCode}`
         });
         if (billLine) created.push(billLine);
+    }
+    if (billingPolicy?.isEnabled && !created.length && options.billingExceptions?.length === 0) {
+        const operation = options.phase === "putaway" ? "putaway" : "receiving";
+        options.billingExceptions.push({
+            code: "MISSING_BILLING_RATE",
+            feeCode: null,
+            message: `No enabled company rate applies to this ${operation}. No charge was posted.`
+        });
     }
     return created;
 }
@@ -14209,7 +14230,7 @@ async function processCompanyBillingReconciliationCandidate(candidate) {
         }
         const document = await getPortalInboundById(client, candidate.documentId);
         if (!document || normalizeText(document.accountName) !== candidate.accountName || !RECEIVED_INBOUND_STATUSES.includes(normalizeText(document.status))) return null;
-        const billingEvents = await createPortalInboundBillingEvents(client, document, { billingPolicy: policy });
+        const billingEvents = await createPortalInboundBillingEvents(client, document, { billingPolicy: policy, phase: "receiving" });
         return { policy, document, billingEvents };
     });
     if (!result) return { processed: false, reason: 'Transaction is no longer eligible.' };
@@ -36174,9 +36195,19 @@ async function updateAdminPortalInboundStatus(client, inboundId, nextStatus, app
     );
 
     const updatedInbound = await getPortalInboundById(client, inboundId);
-    if (nextStatus === "RECEIVED") {
+    if (nextStatus === "RECEIVED" || nextStatus === "PUTAWAY_COMPLETE") {
         const billingPolicy = await getCompanyBillingAutomationPolicy(client, updatedInbound.accountName);
-        updatedInbound.billingEventsCreated = await createPortalInboundBillingEvents(client, updatedInbound, { billingPolicy });
+        const billingExceptions = [];
+        const phase = nextStatus === "PUTAWAY_COMPLETE" ? "putaway"
+            : (storedStatus === "PUTAWAY_COMPLETE" ? "both" : "receiving");
+        updatedInbound.billingEventsCreated = await createPortalInboundBillingEvents(client, updatedInbound, {
+            billingPolicy, phase, billingExceptions, putawayServiceDate: getTimeZoneDateKey(new Date(), "America/New_York")
+        });
+        if (billingExceptions.length) {
+            updatedInbound.billingExceptions = billingExceptions;
+            await insertActivity(client, "billing", `Billing exception for ${updatedInbound.inboundCode}`,
+                [updatedInbound.accountName, ...billingExceptions.map((exception) => exception.message)].join(" | "));
+        }
     }
     const actor = appUser?.full_name || appUser?.email || "Warehouse";
     const statusNote = normalizeFreeText(details?.cancelReason || details?.reason || details?.note || details?.arrivalNote || "");

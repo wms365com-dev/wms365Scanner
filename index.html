@@ -26292,7 +26292,9 @@
                 }
                 const emailNote = response?.arrivalEmailQueued ? " Customer arrival email is sending in the background." : "";
                 const statusLabel = nextStatus === "ARRIVED" ? "checked in" : `marked ${nextStatus}`;
-                showMessage(messageElement, `Purchase order ${response?.inbound?.inboundCode || inboundId} ${statusLabel}.${emailNote}`, "success");
+                const billingNotes = (response?.billingExceptions || []).map((exception) => exception.message).filter(Boolean);
+                const billingNote = billingNotes.length ? ` Billing exception: ${billingNotes.join(" ")}` : "";
+                showMessage(messageElement, `Purchase order ${response?.inbound?.inboundCode || inboundId} ${statusLabel}.${emailNote}${billingNote}`, billingNotes.length ? "warning" : "success");
                 return response;
             });
         }

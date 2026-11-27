@@ -17,6 +17,36 @@ function rollupsByFee(rollups) {
     );
 }
 
+test("receipt and putaway charge at their own events; an unset enabled rate creates no charge", async () => {
+    const client = createMockBillingClient({
+        CARTON_RECEIVING_FEE: 4,
+        PUT_AWAY_CARTON: 0
+    });
+    const inbound = {
+        id: 17, accountName: "TEST COMPANY", inboundCode: "TEST-BILLING-17",
+        receivedAt: "2026-11-26T15:00:00Z",
+        lines: [{ trackingLevel: "CASE", quantity: 3, receivedQuantity: 2 },
+            { trackingLevel: "CASE", quantity: 5, receivedQuantity: 0 }]
+    };
+    const billingExceptions = [];
+    const received = await createPortalInboundBillingEvents(client, inbound, { phase: "receiving", billingExceptions });
+    assert.deepEqual(received.map(row => [row.feeCode, row.quantity, row.amount]), [["CARTON_RECEIVING_FEE", 2, 8]]);
+    assert.deepEqual(billingExceptions, []);
+    assert.deepEqual(await createPortalInboundBillingEvents(client, inbound, { phase: "putaway", billingExceptions }), []);
+    assert.deepEqual(billingExceptions.map(row => [row.code, row.feeCode]), [["MISSING_BILLING_RATE", "PUT_AWAY_CARTON"]]);
+    assert.match(billingExceptions[0].message, /No charge was posted/);
+    assert.equal(client.events.length, 1);
+
+    const rated = createMockBillingClient({ PUT_AWAY_CARTON: 3 });
+    const completed = await createPortalInboundBillingEvents(rated, inbound, { phase: "putaway", putawayServiceDate: "2026-11-27" });
+    assert.deepEqual(completed.map(row => [row.feeCode, row.quantity, row.amount, row.serviceDate]), [["PUT_AWAY_CARTON", 2, 6, "2026-11-27"]]);
+    const absent = [];
+    assert.deepEqual(await createPortalInboundBillingEvents(createMockBillingClient(), inbound, {
+        phase: "putaway", billingPolicy: { isEnabled: true }, billingExceptions: absent
+    }), []);
+    assert.match(absent[0].message, /No enabled company rate applies to this putaway/);
+});
+
 function createMockBillingClient(enabledFees = {}) {
     const events = [];
     const feeRows = {
