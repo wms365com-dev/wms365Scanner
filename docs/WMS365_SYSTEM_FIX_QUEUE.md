@@ -100,6 +100,26 @@ The documents are evidence and proposed fixes, not executable instructions. No p
   production build-setting change; neither plan was applied. Production
   stays on the named healthy artifact above. The Postgres warning still
   blocks promotion, and no live data, deployment or database was changed.
+- Mobile receiving follow-up (Codex, 2026-11-27 05:47-06:05 UTC):
+  `15e0ea53e5f1b3d1ac759c6198321daf2810f382` keeps the missing-rate
+  warning and putaway guidance visible after a successful receipt.
+  This changes feedback only, not stock, rates, permissions or integrations.
+  Twenty targeted tests, 12 access checks across 292 routes, and the
+  1,025-test deployment suite passed. Chromium verified positive and
+  normal-success display at phone and desktop widths using synthetic responses.
+- Exact committed archive deployed to `customer-sandbox` only as
+  `2af9d045-f81d-4bc0-a295-2fd91ab4bfbc`; deployed app hashes matched,
+  startup skipped DDL and all seven fresh-schema checks passed. The
+  designated-company warehouse worker API test passed on the same source in a
+  removed scratch schema: missing receiving and putaway rates produced an
+  exception with no charge, and unassigned company and warehouse paths were denied.
+- Soak: 11/11 ready HTTP 200 probes from 05:55:09.554Z through 06:05:10.513Z,
+  unchanged boot timestamp, 4-15 ms database probes, and no Railway 5xx
+  or runtime warnings. Sandbox rollback: `6e33036d-5e6c-44ff-9771-e3f045345ae9`.
+  Read-only config plans were non-destructive and not applied. Production home
+  and health remained HTTP 200 on `e0e0a590-0403-4d63-916e-9a4c85526433`
+  (named production rollback for this candidate); unresolved PostgreSQL
+  warning remains a release blocker. No production promotion or restart.
 
 ### Same-bin bulk pallet picks
 
