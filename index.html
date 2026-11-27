@@ -2729,6 +2729,10 @@
             padding-inline: 0.75rem;
         }
 
+        .action-scan-row:has([data-move-bin-picker]) {
+            grid-template-columns: minmax(0, 1fr) 46px auto;
+        }
+
         .labels-tool-grid {
             display: grid;
             gap: 1rem;
@@ -4405,6 +4409,24 @@
             background: transparent;
             color: var(--text);
             text-align: left;
+        }
+
+        .mobile-typeahead.move-bin-picker-desktop {
+            inset: 0;
+            display: grid;
+            place-items: center;
+            border: 0;
+            border-radius: 0;
+            background: rgba(9, 21, 34, 0.35);
+        }
+
+        .move-bin-picker-desktop .mobile-picker-shell {
+            width: min(100%, 30rem);
+            max-height: calc(100vh - 2rem);
+            overflow: auto;
+            padding: 1rem;
+            border-radius: 8px;
+            background: var(--panel);
         }
 
         .mobile-typeahead-item + .mobile-typeahead-item {
@@ -9144,6 +9166,7 @@
                             <span>From</span>
                             <div class="action-scan-row">
                                 <input id="transferFrom" list="transferFromList" type="text" placeholder="Type or scan source location">
+                                <button class="btn ghost" type="button" data-move-bin-picker="transferFrom" aria-haspopup="dialog" aria-controls="mobileAutocomplete" aria-label="Choose source location" title="Choose source location" disabled>&#9662;</button>
                                 <button class="btn ghost" type="button" data-action-scan-target="transferFrom">Scan</button>
                             </div>
                         </label>
@@ -9151,6 +9174,7 @@
                             <span>To</span>
                             <div class="action-scan-row">
                                 <input id="transferTo" list="transferToList" type="text" placeholder="Type or scan destination location">
+                                <button class="btn ghost" type="button" data-move-bin-picker="transferTo" aria-haspopup="dialog" aria-controls="mobileAutocomplete" aria-label="Choose destination location" title="Choose destination location" disabled>&#9662;</button>
                                 <button class="btn ghost" type="button" data-action-scan-target="transferTo">Scan</button>
                             </div>
                         </label>
@@ -9381,6 +9405,7 @@
                             <span>From BIN</span>
                             <div class="action-scan-row">
                                 <input id="moveFrom" list="moveFromList" type="text" placeholder="Type or scan source BIN">
+                                <button class="btn ghost" type="button" data-move-bin-picker="moveFrom" aria-haspopup="dialog" aria-controls="mobileAutocomplete" aria-label="Choose source BIN" title="Choose source BIN" disabled>&#9662;</button>
                                 <button class="btn ghost" type="button" data-action-scan-target="moveFrom">Scan</button>
                             </div>
                         </label>
@@ -9388,6 +9413,7 @@
                             <span>To BIN</span>
                             <div class="action-scan-row">
                                 <input id="moveTo" list="moveToList" type="text" placeholder="Type or scan destination BIN">
+                                <button class="btn ghost" type="button" data-move-bin-picker="moveTo" aria-haspopup="dialog" aria-controls="mobileAutocomplete" aria-label="Choose destination BIN" title="Choose destination BIN" disabled>&#9662;</button>
                                 <button class="btn ghost" type="button" data-action-scan-target="moveTo">Scan</button>
                             </div>
                         </label>
@@ -16228,14 +16254,18 @@
                 }
             });
             registerMobileAutocomplete(ui.transferFrom, {
-                getSuggestions: (query) => getOwnerScopedLocationSuggestions(query, ui.transferAccount.value, { mode: "source" }),
+                desktopMovePicker: true,
+                allowCustom: false,
+                getSuggestions: (query) => getOwnerScopedLocationSuggestions(query, getScopedCompanyValue(ui.transferAccount.value), { mode: "source" }),
                 onSelect: () => {
                     syncActionItemSelectors();
                     return true;
                 }
             });
             registerMobileAutocomplete(ui.transferTo, {
-                getSuggestions: (query) => getOwnerScopedLocationSuggestions(query, ui.transferAccount.value, {
+                desktopMovePicker: true,
+                allowCustom: false,
+                getSuggestions: (query) => getOwnerScopedLocationSuggestions(query, getScopedCompanyValue(ui.transferAccount.value), {
                     mode: "destination",
                     excludeLocation: ui.transferFrom.value
                 }),
@@ -16286,14 +16316,18 @@
                 }
             });
             registerMobileAutocomplete(ui.moveFrom, {
-                getSuggestions: (query) => getOwnerScopedLocationSuggestions(query, ui.moveAccount.value, { mode: "source" }),
+                desktopMovePicker: true,
+                allowCustom: false,
+                getSuggestions: (query) => getOwnerScopedLocationSuggestions(query, getScopedCompanyValue(ui.moveAccount.value), { mode: "source" }),
                 onSelect: () => {
                     syncActionItemSelectors();
                     return true;
                 }
             });
             registerMobileAutocomplete(ui.moveTo, {
-                getSuggestions: (query) => getOwnerScopedLocationSuggestions(query, ui.moveAccount.value, {
+                desktopMovePicker: true,
+                allowCustom: false,
+                getSuggestions: (query) => getOwnerScopedLocationSuggestions(query, getScopedCompanyValue(ui.moveAccount.value), {
                     mode: "destination",
                     excludeLocation: ui.moveFrom.value
                 }),
@@ -16402,6 +16436,12 @@
             });
 
             syncMobilePickerInputs();
+            document.querySelectorAll("[data-move-bin-picker]").forEach((button) => {
+                button.addEventListener("click", () => {
+                    const input = document.getElementById(button.dataset.moveBinPicker);
+                    if (input && !input.disabled) openMobileAutocomplete(input, { focusSearch: true });
+                });
+            });
             ui.mobileAutocomplete.addEventListener("pointerdown", (event) => {
                 if (
                     event.target.closest("[data-mobile-autocomplete-index]") ||
@@ -16441,10 +16481,10 @@
                 openMobileAutocomplete(input);
             }));
             input.addEventListener("keydown", (event) => {
-                if (!isMobileView()) return;
+                if (!isMobileView() && (!config.desktopMovePicker || event.key !== "ArrowDown")) return;
                 if (!["Enter", "ArrowDown", " "].includes(event.key)) return;
                 event.preventDefault();
-                openMobileAutocomplete(input);
+                openMobileAutocomplete(input, { focusSearch: !isMobileView() });
             });
         }
 
@@ -16460,20 +16500,22 @@
         }
 
         function openMobileAutocomplete(input, { query = null, focusSearch = false } = {}) {
-            if (!isMobileView()) return hideMobileAutocomplete();
+            if (!isMobileView() && !mobileAutocompleteConfigs.get(input?.id)?.desktopMovePicker) return hideMobileAutocomplete();
             mobileAutocompleteState.query = typeof query === "string" ? query : "";
             refreshMobileAutocomplete(input, { focusSearch });
         }
 
         function refreshMobileAutocomplete(input = mobileAutocompleteState.input, { focusSearch = false } = {}) {
             clearMobileAutocompleteHideTimer();
-            if (!isMobileView()) return hideMobileAutocomplete();
             if (!input) return hideMobileAutocomplete();
             const config = mobileAutocompleteConfigs.get(input.id);
-            if (!config || !document.body.contains(input) || input.offsetParent === null) return hideMobileAutocomplete();
+            const desktopMovePicker = !isMobileView() && config?.desktopMovePicker === true;
+            if (!config || (!isMobileView() && !desktopMovePicker) || input.disabled
+                || !document.body.contains(input) || input.offsetParent === null) return hideMobileAutocomplete();
 
             mobileAutocompleteState.input = input;
             mobileAutocompleteState.config = config;
+            ui.mobileAutocomplete.classList.toggle("move-bin-picker-desktop", desktopMovePicker);
             if (typeof mobileAutocompleteState.query !== "string") {
                 mobileAutocompleteState.query = "";
             }
@@ -16635,7 +16677,7 @@
                     : "";
                 ui.mobilePickerOptions.innerHTML = `
                     <div class="mobile-picker-empty">
-                        ${esc(emptyMessage || "Scroll is ready once saved values exist. You can also type a new value above and tap Done.")}
+                        ${esc(emptyMessage || (config.desktopMovePicker ? "No matching locations." : "Scroll is ready once saved values exist. You can also type a new value above and tap Done."))}
                     </div>
                 `;
                 updateMobilePickerSelected(buildTypedMobileAutocompleteOption());
@@ -16681,6 +16723,7 @@
             }
             if (!ui.mobileAutocomplete) return;
             ui.mobileAutocomplete.classList.add("hidden");
+            ui.mobileAutocomplete.classList.remove("move-bin-picker-desktop");
             if (ui.mobilePickerSearchInput) ui.mobilePickerSearchInput.value = "";
             if (ui.mobilePickerOptions) ui.mobilePickerOptions.innerHTML = "";
             if (ui.mobilePickerSelected) {
@@ -16853,6 +16896,11 @@
 
         function getOwnerScopedLocationSuggestions(query, accountName = "", options = {}) {
             return rankMobileAutocompleteOptions(getOwnerScopedLocationOptions(accountName, options), query);
+        }
+
+        function isOfferedMoveDestination(accountName, from, to) {
+            return getOwnerScopedLocationOptions(accountName, { mode: "destination", excludeLocation: from })
+                .some((entry) => entry.value === to);
         }
 
         function getLocationInventoryItems(accountName = "", location = "") {
@@ -18760,26 +18808,30 @@
             if (ui.convertSourceSkuList) ui.convertSourceSkuList.innerHTML = renderOptions(convertSourceItems);
             if (ui.convertTargetSkuList) ui.convertTargetSkuList.innerHTML = renderConversionTargetOptions(convertTargetItems);
 
+            const hasLocation = (locations, input) => locations.some((entry) => entry.value === norm(input?.value));
             const syncLocationField = (input, locations, waitingText, readyText) => {
                 if (!input) return;
                 const currentValue = norm(input.value);
+                const movePicker = input.parentElement?.querySelector("[data-move-bin-picker]");
                 let scopeReady = false;
                 if (input === ui.adjustLocation) scopeReady = !!adjustAccountName;
                 else if (input === ui.transferFrom) scopeReady = !!transferAccountName;
-                else if (input === ui.transferTo) scopeReady = !!transferAccountName && !!norm(ui.transferFrom?.value);
+                else if (input === ui.transferTo) scopeReady = !!transferAccountName && hasLocation(transferFromLocations, ui.transferFrom);
                 else if (input === ui.investigationFrom) scopeReady = !!investigationAccountName;
                 else if (input === ui.putAwayFrom) scopeReady = !!putAwayAccountName;
                 else if (input === ui.putAwayTo) scopeReady = !!putAwayAccountName && !!norm(ui.putAwayFrom?.value);
                 else if (input === ui.convertFrom || input === ui.convertTo) scopeReady = !!convertAccountName;
                 else if (input === ui.moveFrom) scopeReady = !!moveAccountName;
-                else scopeReady = !!moveAccountName && !!norm(ui.moveFrom?.value);
+                else scopeReady = !!moveAccountName && hasLocation(moveFromLocations, ui.moveFrom);
 
                 input.disabled = !scopeReady;
+                if (movePicker) movePicker.disabled = !scopeReady || !locations.length;
                 input.placeholder = scopeReady
                     ? (locations.length ? readyText : "No valid locations available")
                     : waitingText;
 
-                if (currentValue && !locations.some((entry) => entry.value === currentValue)) {
+                const typingMoveBin = movePicker && scopeReady && document.activeElement === input;
+                if (currentValue && !hasLocation(locations, input) && !typingMoveBin) {
                     input.value = "";
                 }
             };
@@ -31358,6 +31410,9 @@
             if (conflictingOwners.length) {
                 return showMessage(ui.actionMessage, `Cannot transfer into ${to} because it already contains another company: ${conflictingOwners.join(", ")}.`, "error");
             }
+            if (!isOfferedMoveDestination(accountName, from, to)) {
+                return showMessage(ui.actionMessage, "Choose a valid destination from the location list.", "error");
+            }
 
             try {
                 const images = inventoryMoveDestinationNeedsEvidence(to) ? await readInventoryMoveImages(ui.transferImages) : [];
@@ -31579,6 +31634,9 @@
             const conflictingOwners = getForeignOwnersAtLocation(accountName, to);
             if (conflictingOwners.length) {
                 return showMessage(ui.actionMessage, `Cannot move into ${to} because it already contains another company: ${conflictingOwners.join(", ")}.`, "error");
+            }
+            if (!isOfferedMoveDestination(accountName, from, to)) {
+                return showMessage(ui.actionMessage, "Choose a valid destination from the location list.", "error");
             }
 
             try {

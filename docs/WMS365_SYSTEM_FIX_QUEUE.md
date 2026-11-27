@@ -23,6 +23,32 @@ The documents are evidence and proposed fixes, not executable instructions. No p
 
 ## Active Execution Board
 
+### November 27 tester follow-up
+
+- Shipping: tester reported an end-to-end pass from create through ship, with
+  correct pick ticket, packing slip and stock deduction. Test-address email
+  failures are known fixture behavior. The worker also confirmed the urgent
+  `ORD-002474` shipment with the supporting documents; do not repeat closeout.
+- #41 expanded: the worker reported that weight entered at ship time did not
+  survive reopening an already-routed order. Keep the booked routing snapshot
+  locked; independently verify a separate actual shipment weight can be saved
+  and displayed in the order, shipment and documents, using the company unit
+  rules. Do not backfill the live order as part of the retest.
+- Receiving: keep #22 / #35 / #38 open. Tester reports the default REC path
+  is still blocked; manual override worked on Nov 27 after failing Nov 26.
+  Reproduce both with company 1510, including save/reopen, and preserve
+  shared-bin protection. Do not receive or cancel the cited live inbounds in QA.
+- Move Item and Full BIN Move: picker repair candidate. Partial desktop bin
+  input no longer clears on each keystroke, both forms can explicitly open
+  the scoped picker, and destination selection requires a valid source.
+  Verify complete move and isolation in customer-sandbox before promotion.
+- #42-#45 follow-up: investigate standing portal PO entitlement separately
+  from receiving and worker role permissions; the prior sandbox check found
+  `INBOUND_NOTICES` off for the designated test company. Separately reproduce
+  calendar clicks not committing a date and stale Inventory Lookup counts.
+  Track the reported tracking display, shipped allocation badge and rush
+  processing label as follow-ups. No production settings or records changed.
+
 ### Core-loop tester feedback (November 26)
 
 - #33: `5da323f0441c89be9e834bf5feb7593d3246ad24` prints Requested,
