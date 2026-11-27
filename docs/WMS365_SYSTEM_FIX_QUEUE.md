@@ -44,8 +44,33 @@ The documents are evidence and proposed fixes, not executable instructions. No p
   flags, and re-sanitizing the validated input could convert omitted feature
   or billing fields into explicit defaults. Ignore feature flags on profile
   edits and pass the original field presence to the upsert. Keep intentional
-  access changes on the dedicated Feature Access route. Sandbox retest pending.
-  Forty targeted checks and all 1,032 deploy tests passed; not deployed.
+  access changes on the dedicated Feature Access route.
++- Independent sandbox retest (Codex): exact commit
+  `2fbeaab781a154ea36c05b22cdafccd899b817b5`, sandbox deployment
+  `5b4b5384-9dbb-4b93-9092-ea4e53cc3c7a`. Deployed server and HTML hashes
+  matched the clean archive. Forty focused checks, 12 access-control checks
+  across 292 routes, all 1,032 deploy tests and eight fresh-schema controls passed.
+- In the disposable designated-company schema, an authenticated admin saved
+  a profile with default-off feature values in all three supported aliases.
+  It saved the profile note without changing feature or billing settings or
+  their audit timestamps. An ordinary save with no flags also preserved them.
+  The portal user signed in, created and read a draft sales order and purchase
+  order, and retained access. A deliberate Feature Access change still worked
+  and denied only the disabled module until restored. Stale edits, warehouse
+  staff, unassigned company and unassigned warehouse were denied.
+  No external effects occurred; the disposable schema was removed.
+  A verifier-only variable shadowing error was corrected before the test ran.
+- Both Railway plans were non-destructive and unmanaged variables were left
+  alone; no plan was applied. Sandbox startup skipped DDL, and the only build
+  warning was Railpack's caching-disabled performance notice.
+- Soak passed 11/11 probes from 17:15:02.950Z to 17:25:07.137Z, with
+  unchanged boot timestamp and 3-10 ms database probes. Railway also recorded
+  a twelfth ready response from the fresh-schema gate, with no upstream or
+  runtime faults and no sandbox service warnings. Sandbox rollback:
+  `c2dedf5f-5f3d-41d4-ade6-fea62585ea89` (`39b58ad`). Live home and health
+  were HTTP 200 on named production rollback `e0e0a590-0403-4d63-916e-9a4c85526433`
+  (`c89a86b`). The unresolved PostgreSQL warning blocks production promotion.
+  No live customer data, production deploy or restart in this retest.
 
 ### November 27 tester follow-up
 
