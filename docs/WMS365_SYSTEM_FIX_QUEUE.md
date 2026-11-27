@@ -42,6 +42,25 @@ The documents are evidence and proposed fixes, not executable instructions. No p
   company parcel short-closeout retest passed on the same sandbox build:
   requested 3, shipped 2, back ordered 1 with the shortage callout; rolled
   back after PDF generation. No production test, migration, or deployment.
+- #33 fresh-schema gate `REOPENED` (Codex, 2026-11-27 UTC). Exact app
+  candidate `15e0ea53e5f1b3d1ac759c6198321daf2810f382`, sandbox deployment
+  `2af9d045-f81d-4bc0-a295-2fd91ab4bfbc`: the migrated sandbox passed a
+  rollback-only parcel retest (3 requested, 2 shipped, 1 back ordered).
+  On a fresh, disposable schema in the same isolated Postgres-XihR, the
+  authenticated designated-company warehouse worker got 200 for shipping
+  and 500 for reopening the shipped order. The shipment and stock change
+  had committed in the disposable schema; readback failed on the missing
+  `shopify_tracking_packages` relation. Unassigned company and warehouse
+  reads returned 403. The existing tracking migration, applied only to
+  that disposable schema, restored HTTP 200 readback and the correct PDF.
+  Test schemas were removed and external effects stayed disabled.
+- All 42 targeted checks, 12 access checks, 1,025 deploy tests and seven
+  existing fresh-boot controls passed; those controls missed the tracking gap.
+  Require parcel readback on an unmodified fresh schema before promotion.
+  The same deployment remained ready with its documented 05:55-06:05 UTC
+  soak and unchanged boot time. Sandbox rollback: `6e33036d-5e6c-44ff-9771-e3f045345ae9`.
+  The PostgreSQL warning and fresh-schema failure block production. The live
+  app remained healthy on `e0e0a590-0403-4d63-916e-9a4c85526433`; no promotion or restart.
 
 - [Tester intake and retest scope](WMS365_CORE_LOOP_TESTER_INTAKE_20261126.md).
   Reported P0s: portal access and order visibility, dedicated-bin receiving and
