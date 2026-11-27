@@ -236,6 +236,22 @@ The documents are evidence and proposed fixes, not executable instructions. No p
   and health remained HTTP 200 on `e0e0a590-0403-4d63-916e-9a4c85526433`
   (named production rollback for this candidate); unresolved PostgreSQL
   warning remains a release blocker. No production promotion or restart.
++- Current-build inbound billing retest, 2026-11-27 UTC (Codex): exact
+  `10b815726437f01ea56006d3e8ef667b9cc5d0dd` on sandbox deployment
+  `0ed7216b-927f-4e56-829c-9fff6a10e847`. The designated-company warehouse
+  worker received two cases (charge 8) and completed putaway (charge 6).
+  In separate receiving and putaway scenarios, a missing or zero rate returned
+  `MISSING_BILLING_RATE` without posting a zero-charge row.
+- Once each task was complete, repeating receipt or putaway returned 403
+  in all three scenarios. Stock and ledger entries did not change. Unassigned
+  company and warehouse requests also returned 403. No email delivery was
+  logged, no external billing was used, and the disposable schema was removed.
+- Gates: 51 focused checks, 12 access-control checks, 1,028 deploy tests and
+  eight fresh-schema controls passed. Sandbox health stayed ready on the same
+  boot as the recorded 09:53-10:03 UTC soak; sandbox rollback
+  `c2a09bca-fba3-470b-beab-9b32756c6afc`. Live home and health were HTTP 200
+  on `e0e0a590-0403-4d63-916e-9a4c85526433` (`c89a86b`, named rollback).
+  The production PostgreSQL warning is unchanged. No promotion or restart.
 
 ### Same-bin bulk pallet picks
 
