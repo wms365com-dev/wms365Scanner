@@ -86,6 +86,22 @@ The documents are evidence and proposed fixes, not executable instructions. No p
   Catalog-only live check found all five tracking tables and twelve checked
   columns. Railway plans were not applied. Production promotion is still
   blocked by the unresolved Postgres warning; no promotion or restart.
+- #33 full-parcel regression, 2026-11-27 UTC (Codex): independently tested
+  exact commit `10b815726437f01ea56006d3e8ef667b9cc5d0dd` on isolated sandbox
+  deployment `0ed7216b-927f-4e56-829c-9fff6a10e847`. An assigned
+  warehouse worker shipped and reopened the designated-company order
+  (HTTP 200 each). The generated PDF showed 3 requested, 3 shipped, and
+  0 back ordered, with no shortage or unverified warning. Stock went from
+  3 to 0; company and warehouse isolation checks both returned HTTP 403.
+  Email and store confirmation were not queued; scratch schema removed.
+- Retest gates: 41 focused, 12 access-control, 1,028 deploy tests and eight
+  fresh-database controls passed. No app change or new deployment. The
+  same sandbox deployment and boot time retain the 09:53:57.952Z to
+  10:03:58.945Z ten-minute soak (11/11 ready). Sandbox rollback:
+  `c2a09bca-fba3-470b-beab-9b32756c6afc`. Production home and health
+  returned HTTP 200 on named rollback `e0e0a590-0403-4d63-916e-9a4c85526433`
+  (`c89a86b`); Railway still reports one PostgreSQL warning. No promotion,
+  live transaction, or PostgreSQL restart.
 
 - [Tester intake and retest scope](WMS365_CORE_LOOP_TESTER_INTAKE_20261126.md).
   Reported P0s: portal access and order visibility, dedicated-bin receiving and
