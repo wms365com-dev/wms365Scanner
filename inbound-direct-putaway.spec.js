@@ -95,6 +95,61 @@ test("warehouse receiving draft persists the selected bin without posting invent
     assert.match(ui, /bin === inbound\.receivingDraft\?\.directBin \? "selected"/);
 });
 
+test("inbound status checks assigned company and warehouse on the locked PO before any transition", async () => {
+    const start = server.indexOf('app.post("/api/admin/portal-inbounds/:id/status"');
+    const end = server.indexOf("\n});", start);
+    assert.ok(start >= 0 && end > start);
+    const actor = { id: 8 };
+    const error = (statusCode, message) => Object.assign(new Error(message), { statusCode });
+    const trace = [];
+    let warehouseId = 3;
+    let company = "TEST";
+    let handler;
+    const client = { query: async (sql, params) => {
+        assert.match(sql, /select status, account_name, fulfillment_location_id from portal_inbounds.*for update/i);
+        assert.equal(params[0], 4);
+        trace.push("locked");
+        return { rows: [{ status: "ARRIVED", account_name: company, fulfillment_location_id: warehouseId }] };
+    } };
+    vm.runInNewContext(server.slice(start, end + "\n});".length), {
+        app: { post: (_path, _permission, route) => { handler = route; } },
+        requireMobileWorkerAction: () => {},
+        toPositiveInt: Number,
+        normalizePortalInboundStatus: String,
+        withTransaction: (fn) => fn(client),
+        httpError: error,
+        assertAppUserCompanyAccess: async (tx, user, account) => {
+            assert.equal(tx, client);
+            assert.equal(user, actor);
+            trace.push("company");
+            if (account !== "TEST") throw error(403, "Wrong company");
+        },
+        assertAppUserFulfillmentLocationAccess: async (tx, user, id) => {
+            assert.equal(tx, client);
+            assert.equal(user, actor);
+            trace.push("warehouse");
+            if (id !== 3) throw error(403, "Wrong warehouse");
+        },
+        assertAssignedMobileTaskForWorker: async () => trace.push("task"),
+        taskTypesForPortalInboundStatus: () => [],
+        RBAC_PERMISSIONS: { INBOUND_STATUS_UPDATE: "inbound_status_update" },
+        updateAdminPortalInboundStatus: async () => {
+            trace.push("transition");
+            return { status: "CANCELLED" };
+        }
+    });
+    const request = { params: { id: "4" }, body: { status: "CANCELLED" }, appUser: actor };
+    const call = () => new Promise((resolve, reject) => handler(request, { json: resolve }, reject));
+    assert.equal((await call()).inbound.status, "CANCELLED");
+    assert.deepEqual(trace.splice(0), ["locked", "company", "warehouse", "task", "transition"]);
+    warehouseId = 9;
+    await assert.rejects(call(), { statusCode: 403, message: "Wrong warehouse" });
+    assert.deepEqual(trace.splice(0), ["locked", "company", "warehouse"]);
+    company = "TEST-UNASSIGNED";
+    await assert.rejects(call(), { statusCode: 403, message: "Wrong company" });
+    assert.deepEqual(trace, ["locked", "company"]);
+});
+
 test("rolling upgrade adds receiving defaults before an existing schema is ready", async () => {
     const binFields = new Set(["default_receiving_bin", "default_pickable_bin"]);
     const installed = new Set();

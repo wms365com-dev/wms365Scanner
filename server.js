@@ -7740,12 +7740,16 @@ app.post("/api/admin/portal-inbounds/:id/status", requireMobileWorkerAction(), a
 
         let previousInboundStatus = "";
         const inbound = await withTransaction(async (client) => {
-            const currentInbound = await getPortalInboundById(client, inboundId);
+            const { rows: [currentInbound] } = await client.query(
+                "select status, account_name, fulfillment_location_id from portal_inbounds where id = $1 for update",
+                [inboundId]
+            );
             if (!currentInbound) {
                 throw httpError(404, "That purchase order could not be found.");
             }
             previousInboundStatus = currentInbound.status || "";
-            await assertAppUserCompanyAccess(client, req.appUser, currentInbound.accountName);
+            await assertAppUserCompanyAccess(client, req.appUser, currentInbound.account_name);
+            await assertAppUserFulfillmentLocationAccess(client, req.appUser, currentInbound.fulfillment_location_id);
             await assertAssignedMobileTaskForWorker(client, req, {
                 sourceType: "PORTAL_INBOUND",
                 sourceId: inboundId,
