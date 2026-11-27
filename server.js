@@ -2978,16 +2978,25 @@ app.post("/api/master-location", requireWarehouseAdmin(), async (req, res, next)
 app.post("/api/master-owner", async (req, res, next) => {
     try {
         assertSuperAdminAccess(req.appUser);
-        const entry = sanitizeOwnerMasterInput(req.body);
+        const profileEdit = req.body?.profileEdit === true;
+        const ownerInput = profileEdit ? { ...req.body } : req.body;
+        if (profileEdit) {
+            // Profile saves can carry default flags; feature access is saved separately.
+            delete ownerInput.featureFlags;
+            delete ownerInput.feature_flags;
+            delete ownerInput.features;
+        }
+        const entry = sanitizeOwnerMasterInput(ownerInput);
         if (!entry) {
             throw httpError(400, "A company name is required.");
         }
 
         await withTransaction(async (client) => {
-            if (req.body?.profileEdit === true) {
+            if (profileEdit) {
                 await assertCompanyProfileEditReady(client, req.body);
             }
-            await upsertOwnerMaster(client, entry);
+            // Pass the input, not the normalized entry, to preserve omitted settings.
+            await upsertOwnerMaster(client, ownerInput);
             await ensureCompanyDefaultFulfillmentAssignment(client, entry.name);
             await insertActivity(
                 client,

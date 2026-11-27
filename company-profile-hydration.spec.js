@@ -90,12 +90,71 @@ test("server locks the exact company and rejects stale or blank profile edits", 
     const routeEnd = server.indexOf('app.post("/api/fulfillment-location"', routeStart);
     const route = server.slice(routeStart, routeEnd);
     assert.match(route, /assertSuperAdminAccess\(req\.appUser\)/);
-    assert.match(route, /if \(req\.body\?\.profileEdit === true\)/);
-    assert.ok(route.indexOf("assertCompanyProfileEditReady(client, req.body)") < route.indexOf("upsertOwnerMaster(client, entry)"));
+    assert.match(route, /const profileEdit = req\.body\?\.profileEdit === true/);
+    assert.match(route, /if \(profileEdit\) \{\s*await assertCompanyProfileEditReady\(client, req\.body\)/);
+    const upsertIndex = route.indexOf("upsertOwnerMaster(client, ownerInput)");
+    assert.ok(upsertIndex > route.indexOf("assertCompanyProfileEditReady(client, req.body)"));
     assert.match(guard, /where name=\$1 limit 1 for update/);
     assert.match(guard, /expectedTimestamp !== currentTimestamp/);
     assert.match(guard, /getDestructiveOwnerProfileBlankFields\(existing, rawInput\)/);
     assert.match(guard, /This company profile changed after it was loaded/);
+});
+
+async function prepareCompanyMasterWrite(body) {
+    const normalize = (value) => String(value ?? "").trim();
+    const sanitize = Function(
+        "normalizeText", "normalizeFreeText", "normalizeEmail",
+        "sanitizeCompanyFeatureFlagsInput", "normalizeCompanyWmsPricingPlanKey",
+        "normalizeCompanyWmsAccessMode", "normalizeCompanyWmsSubscriptionStatus",
+        `"use strict"; ${extractFunction(server, "sanitizeOwnerMasterInput")}; return sanitizeOwnerMasterInput;`
+    )(normalize, normalize, normalize, (flags) => flags, normalize, normalize, normalize);
+    const routeStart = server.indexOf('app.post("/api/master-owner"');
+    const routeEnd = server.indexOf('app.post("/api/fulfillment-location"', routeStart);
+    let handler;
+    let persisted;
+    Function(
+        "app", "assertSuperAdminAccess", "sanitizeOwnerMasterInput", "withTransaction",
+        "assertCompanyProfileEditReady", "upsertOwnerMaster", "ensureCompanyDefaultFulfillmentAssignment",
+        "insertActivity", server.slice(routeStart, routeEnd)
+    )(
+        { post: (_path, fn) => { handler = fn; } }, () => {}, sanitize, async (fn) => fn({}),
+        async () => {}, async (_client, input) => { persisted = sanitize(input); },
+        async () => {}, async () => {}
+    );
+    await handler({ body }, { json() {} }, (err) => { throw err; });
+    return persisted;
+}
+
+test("company profile save ignores all feature flag aliases and preserves omitted access settings", async () => {
+    const body = {
+        name: "TEST COMPANY", note: "Updated contact details", profileEdit: true,
+        featureFlags: { CUSTOMER_PORTAL: false },
+        feature_flags: { ORDER_ENTRY: false },
+        features: { BILLING: false }
+    };
+    const write = await prepareCompanyMasterWrite(body);
+    assert.equal(write.note, body.note);
+    assert.equal(write.featureFlagsConfigured, false);
+    assert.equal(write.paywallConfigured, false);
+    assert.equal(body.featureFlags.CUSTOMER_PORTAL, false);
+});
+
+test("ordinary company saves preserve omissions and explicit supported settings still work", async () => {
+    const omitted = await prepareCompanyMasterWrite({ name: "TEST COMPANY", note: "Updated note" });
+    assert.equal(omitted.featureFlagsConfigured, false);
+    assert.equal(omitted.paywallConfigured, false);
+    const profileBilling = await prepareCompanyMasterWrite({
+        name: "TEST COMPANY", profileEdit: true, wms_access_mode: "NO_CHARGE",
+        feature_flags: { CUSTOMER_PORTAL: false }
+    });
+    assert.equal(profileBilling.featureFlagsConfigured, false);
+    assert.equal(profileBilling.paywallConfigured, true);
+    assert.equal(profileBilling.wmsAccessMode, "NO_CHARGE");
+    const setup = await prepareCompanyMasterWrite({
+        name: "TEST COMPANY", featureFlags: { CUSTOMER_PORTAL: true }
+    });
+    assert.equal(setup.featureFlagsConfigured, true);
+    assert.deepEqual(setup.featureFlags, { CUSTOMER_PORTAL: true });
 });
 
 test("sandbox verifier is pinned, authorization-negative, and cleanup-safe", () => {

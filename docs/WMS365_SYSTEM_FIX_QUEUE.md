@@ -23,6 +23,30 @@ The documents are evidence and proposed fixes, not executable instructions. No p
 
 ## Active Execution Board
 
+### November 27 live customer portal access
+
+- Two of 25 active accounts with active portal users were blocked by a disabled
+  Customer Portal feature. Both had previous successful sign-ins and current
+  access entitlement. Read-only audit matched the disable timestamps to normal
+  company-profile saves, with no matching explicit Feature Access save.
+- Restored only the Customer Portal flag for the two verified accounts, with
+  audit records `198902` and `198908`. Rechecked all 25: zero mismatches.
+  The live portal returned HTTP 200, and the reported existing login passed
+  the account, feature, and billing checks. No user password was used or reset.
+  Other feature flags, billing settings, permissions and stock were not changed.
+- Follow-up: the same profile saves had also disabled previously used Sales
+  Orders and Purchase Orders. Restored those two modules for both verified
+  accounts (audit records `198945`, `198951`). The reporting login passed both
+  actual server permission checks and both live scoped lists returned records.
+  No remaining disabled portal or previously used sales/purchase module was
+  found among the 25 active portal accounts. No individual permissions changed.
+- Prevention candidate: a normal profile save could submit default feature
+  flags, and re-sanitizing the validated input could convert omitted feature
+  or billing fields into explicit defaults. Ignore feature flags on profile
+  edits and pass the original field presence to the upsert. Keep intentional
+  access changes on the dedicated Feature Access route. Sandbox retest pending.
+  Forty targeted checks and all 1,032 deploy tests passed; not deployed.
+
 ### November 27 tester follow-up
 
 - Shipping: tester reported an end-to-end pass from create through ship, with
