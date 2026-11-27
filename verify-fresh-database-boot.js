@@ -92,6 +92,10 @@ async function main() {
                 to_regclass($4) is not null as approvals,
                 to_regclass($5) is not null as billing_snapshots,
                 to_regclass($6) is not null as ship_to_addresses,
+                not exists (
+                    select 1 from unnest($8::text[]) as tracking(name)
+                    where to_regclass(format('%I.%I', $7::text, tracking.name)) is null
+                ) as shopify_tracking,
                 exists (
                     select 1 from information_schema.columns
                     where table_schema = $7 and table_name = 'portal_orders' and column_name = 'ship_to_address_status'
@@ -103,7 +107,9 @@ async function main() {
                 `${schema}.partner_api_approvals`,
                 `${schema}.storage_billing_snapshots`,
                 `${schema}.portal_ship_to_addresses`,
-                schema
+                schema,
+                ["shopify_tracking_fulfillments", "shopify_tracking_packages", "shopify_tracking_outbox",
+                    "shopify_tracking_corrections", "shopify_tracking_order_contacts"]
             ]
         );
         const failed = Object.entries(checks.rows[0]).filter(([, value]) => value !== true);

@@ -401,7 +401,29 @@ const DATABASE_HEALTH_TIMEOUT_MS = Math.max(1000, Number.parseInt(readEnv("DATAB
 const DATABASE_HEALTH_WATCHDOG_INTERVAL_MS = Math.max(10000, Number.parseInt(readEnv("DATABASE_HEALTH_WATCHDOG_INTERVAL_MS", "30000") || "30000", 10) || 30000);
 const DATABASE_HEALTH_WATCHDOG_FAILURE_LIMIT = Math.max(2, Number.parseInt(readEnv("DATABASE_HEALTH_WATCHDOG_FAILURE_LIMIT", "3") || "3", 10) || 3);
 const DATABASE_INITIALIZATION_LOCK_KEY = "wms365:database-initialization:v1";
-const DATABASE_SCHEMA_VERSION = "2026-11-26-inbound-receiving-draft-v1";
+const DATABASE_SCHEMA_VERSION = "2026-11-27-shopify-tracking-v1";
+const SHOPIFY_TRACKING_SCHEMA_DEPENDENCIES = Object.freeze([
+    "portal_orders", "store_integrations", "fulfillment_locations", "warehouse_shipments",
+    "shipment_trackers", "shipment_tracking_events"
+]);
+const SHOPIFY_TRACKING_SCHEMA_TABLES = Object.freeze([
+    "shopify_tracking_fulfillments", "shopify_tracking_packages", "shopify_tracking_outbox",
+    "shopify_tracking_corrections", "shopify_tracking_order_contacts"
+]);
+const SHOPIFY_TRACKING_SCHEMA_COLUMNS = Object.freeze([
+    ["shopify_tracking_fulfillments", "shopify_store_gid"],
+    ["shopify_tracking_fulfillments", "shopify_store_name"],
+    ["shopify_tracking_fulfillments", "shipped_notifications_enqueued_at"],
+    ["shopify_tracking_fulfillments", "shopify_notification_state"],
+    ["shopify_tracking_fulfillments", "tracking_started_at"],
+    ["shopify_tracking_fulfillments", "tracking_poll_minutes"],
+    ["shopify_tracking_fulfillments", "tracking_window_days"],
+    ["shopify_tracking_fulfillments", "historical_delivery_approved_at"],
+    ["shopify_tracking_outbox", "discarded_at"],
+    ["shopify_tracking_outbox", "notifications_enqueued_at"],
+    ["shopify_tracking_order_contacts", "shopify_order_number"],
+    ["shipment_trackers", "manual_closed_at"]
+]);
 const DATABASE_SCHEMA_REQUIRED_TABLES = Object.freeze([
     "inventory_lines",
     "inventory_transactions",
@@ -433,7 +455,10 @@ const DATABASE_SCHEMA_REQUIRED_TABLES = Object.freeze([
     "item_kit_components",
     "store_order_imports",
     "store_sync_exports",
-    "billing_finance_document_sequences"
+    "billing_finance_document_sequences",
+    "shipment_trackers",
+    "shipment_tracking_events",
+    ...SHOPIFY_TRACKING_SCHEMA_TABLES
 ]);
 const DATABASE_SCHEMA_REQUIRED_COLUMNS = Object.freeze([
     ["inventory_transactions", "idempotency_key"],
@@ -451,7 +476,8 @@ const DATABASE_SCHEMA_REQUIRED_COLUMNS = Object.freeze([
     ["portal_inbounds", "status"],
     ["portal_ship_to_addresses", "verification_status"],
     ["warehouse_tasks", "fulfillment_location_id"],
-    ["store_integrations", "settings"]
+    ["store_integrations", "settings"],
+    ...SHOPIFY_TRACKING_SCHEMA_COLUMNS
 ]);
 const STORE_INTEGRATION_PROVIDERS = ["SHOPIFY", "SFTP", "BUSINESS_CENTRAL", "WOOCOMMERCE", "BIGCOMMERCE", "AMAZON", "BEST_BUY", "ETSY", "CUSTOM_API"];
 const STORE_INTEGRATION_IMPORT_STATUSES = ["DRAFT", "RELEASED"];
@@ -9016,7 +9042,10 @@ async function databaseSchemaContractIsCurrent(databasePool = pool) {
             if (error?.code !== "42P01") throw error;
         }
     }
+    return databaseSchemaHasRequiredObjects(databasePool, DATABASE_SCHEMA_REQUIRED_TABLES, DATABASE_SCHEMA_REQUIRED_COLUMNS);
+}
 
+async function databaseSchemaHasRequiredObjects(databasePool, tables, columns = []) {
     const contractResult = await databasePool.query(
         `with required_tables(name) as (
             select unnest($1::text[])
@@ -9027,7 +9056,7 @@ async function databaseSchemaContractIsCurrent(databasePool = pool) {
          select
             not exists (
                 select 1 from required_tables
-                where to_regclass(name) is null
+                where to_regclass(format('%I.%I', current_schema(), name)) is null
             ) as tables_ready,
             not exists (
                 select 1
@@ -9038,9 +9067,18 @@ async function databaseSchemaContractIsCurrent(databasePool = pool) {
                  and actual.column_name = required.column_name
                 where actual.column_name is null
             ) as columns_ready`,
-        [DATABASE_SCHEMA_REQUIRED_TABLES, JSON.stringify(DATABASE_SCHEMA_REQUIRED_COLUMNS)]
+        [tables, JSON.stringify(columns)]
     );
     return contractResult.rows[0]?.tables_ready === true && contractResult.rows[0]?.columns_ready === true;
+}
+
+async function ensureShopifyTrackingSchema(databasePool) {
+    if (!(await databaseSchemaHasRequiredObjects(databasePool, SHOPIFY_TRACKING_SCHEMA_DEPENDENCIES))) return false;
+    if (await databaseSchemaHasRequiredObjects(databasePool, SHOPIFY_TRACKING_SCHEMA_TABLES, SHOPIFY_TRACKING_SCHEMA_COLUMNS)) {
+        return false;
+    }
+    await databasePool.query(fs.readFileSync(path.join(__dirname, "migrations", "20260917_shopify_tracking_sync.sql"), "utf8"));
+    return true;
 }
 
 async function recordDatabaseSchemaVersion(databasePool = pool) {
@@ -9107,6 +9145,7 @@ async function applyPendingAdditiveMigrations(databasePool = pool) {
     if (!existing.has("idx_item_kit_components_component")) {
         await databasePool.query("create index if not exists idx_item_kit_components_component on item_kit_components (account_name, component_sku)");
     }
+    await ensureShopifyTrackingSchema(databasePool);
     return true;
 }
 
@@ -12615,6 +12654,10 @@ async function initializeDatabaseWithRetry() {
             await applyPendingAdditiveMigrations(initializationLockClient);
             if (!(await databaseSchemaContractIsCurrent(initializationLockClient))) {
                 await initializeDatabase();
+                await ensureShopifyTrackingSchema(initializationLockClient);
+                if (!(await databaseSchemaContractIsCurrent(initializationLockClient))) {
+                    throw new Error("Database schema contract is incomplete after initialization.");
+                }
             }
             await recordDatabaseSchemaVersion();
             markDatabaseInitializationComplete();
@@ -47554,6 +47597,7 @@ module.exports = {
     databaseSchemaContractIsCurrent,
     recordDatabaseSchemaVersion,
     applyPendingAdditiveMigrations,
+    ensureShopifyTrackingSchema,
     getHealteaMonthEndPeriod,
     buildHealteaMonthEndActivity,
     resolvePortalAllocationReservationScopeIds,

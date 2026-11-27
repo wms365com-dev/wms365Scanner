@@ -79,20 +79,23 @@ test("schema version recording is idempotent and isolated to migration metadata"
 
 test("rolling startup applies only missing objects and is read-only on repeat", async () => {
     const ready = { rows: [{ ready: true }] };
+    const trackingReady = { rows: [{ tables_ready: true, columns_ready: true }] };
     const installed = [
         ...["customer_portal_visible", "portal_inventory_rollup_location_id", "default_receiving_bin", "default_pickable_bin"]
             .map((column_name) => ({ name: "company_fulfillment_locations", column_name })),
         ...["planned_carrier_name", "planned_service_level"].map((column_name) => ({ name: "portal_orders", column_name })),
         ...["item_kit_components", "idx_item_kit_components_parent", "idx_item_kit_components_component"].map((name) => ({ name }))
     ];
-    const pool = fakePool([ready, ready, { rows: [...installed, { name: "portal_inbounds", column_name: "id" }] }, { rows: [] }]);
+    const pool = fakePool([ready, ready, { rows: [...installed, { name: "portal_inbounds", column_name: "id" }] },
+        { rows: [] }, trackingReady, trackingReady]);
     assert.equal(await applyPendingAdditiveMigrations(pool), true);
-    assert.equal(pool.calls.length, 4);
+    assert.equal(pool.calls.length, 6);
     assert.match(pool.calls[3].sql, /^alter table portal_inbounds add column if not exists receiving_draft jsonb$/i);
-    const current = fakePool([ready, ready, { rows: [...installed, { name: "portal_inbounds", column_name: "receiving_draft" }] }]);
+    const current = fakePool([ready, ready, { rows: [...installed, { name: "portal_inbounds", column_name: "receiving_draft" }] },
+        trackingReady, trackingReady]);
     assert.equal(await applyPendingAdditiveMigrations(current), true);
-    assert.equal(current.calls.length, 3);
-    assert.ok(current.calls.every((call) => /^\s*select\b/i.test(call.sql)));
+    assert.equal(current.calls.length, 5);
+    assert.ok(current.calls.every((call) => /^\s*(?:select|with required_tables)\b/i.test(call.sql)));
 });
 
 test("additive fulfillment migration defers fresh databases to the full initializer", async () => {

@@ -16,7 +16,7 @@ test("health stays unavailable until the complete database schema is initialized
     const source = fs.readFileSync(path.join(__dirname, "server.js"), "utf8");
     assert.match(source, /let databaseSchemaInitialized = false/);
     assert.match(source, /const healthy = databaseSchemaInitialized && databaseReady && probe\.ok && entryRoutesReady/);
-    assert.match(source, /await applyPendingAdditiveMigrations\(initializationLockClient\);\s*if \(!\(await databaseSchemaContractIsCurrent\(initializationLockClient\)\)\) \{\s*await initializeDatabase\(\);\s*\}\s*await recordDatabaseSchemaVersion\(\);\s*markDatabaseInitializationComplete\(\);/);
+    assert.match(source, /await applyPendingAdditiveMigrations\(initializationLockClient\);[\s\S]*?await initializeDatabase\(\);\s*await ensureShopifyTrackingSchema\(initializationLockClient\);\s*if \(!\(await databaseSchemaContractIsCurrent\(initializationLockClient\)\)\) \{\s*throw new Error/);
     assert.match(source, /function markDatabaseInitializationComplete[\s\S]*databaseSchemaInitialized = true;\s*databaseReady = true;/);
 });
 
@@ -29,4 +29,49 @@ test("rolling schema initialization is serialized and retries bounded lock waits
     assert.match(source, /pg_advisory_unlock\(hashtextextended\(\$1, 0\)\)/);
     assert.match(source, /initializationLockClient\.release\(\)/);
     assert.match(source, /Database initialization failed\. Retrying in 5 seconds\./);
+});
+
+test("tracking migration runs only after the parent schema exists and skips complete schemas", async () => {
+    const { ensureShopifyTrackingSchema } = require("./server");
+    const migration = fs.readFileSync(path.join(__dirname, "migrations", "20260917_shopify_tracking_sync.sql"), "utf8");
+    const check = (ready) => ({ rows: [{ tables_ready: ready, columns_ready: ready }] });
+    const fixture = (results) => {
+        const queries = [];
+        return {
+            queries,
+            async query(sql, args) {
+                queries.push({ sql, args });
+                assert.ok(results.length, "unexpected database call");
+                return results.shift();
+            }
+        };
+    };
+    const empty = fixture([check(false)]);
+    assert.equal(await ensureShopifyTrackingSchema(empty), false);
+    assert.equal(empty.queries.length, 1);
+    const missing = fixture([check(true), check(false), {}]);
+    assert.equal(await ensureShopifyTrackingSchema(missing), true);
+    assert.equal(missing.queries[2].sql, migration);
+    assert.ok(missing.queries[1].args[0].includes("shopify_tracking_packages"));
+    assert.match(missing.queries[1].args[1], /manual_closed_at/);
+    const existing = fixture([check(true), check(true)]);
+    assert.equal(await ensureShopifyTrackingSchema(existing), false);
+    assert.equal(existing.queries.length, 2);
+    for (const call of existing.queries) assert.match(call.sql, /current_schema\(\)/);
+});
+
+test("a legacy readiness marker cannot hide missing tracking relations", async () => {
+    const { DATABASE_SCHEMA_VERSION, databaseSchemaContractIsCurrent } = require("./server");
+    const queries = [];
+    const client = {
+        async query(sql, args) {
+            queries.push({ sql, args });
+            if (queries.length === 1) return { rows: [{ ready: true }] };
+            if (queries.length === 2) return { rows: [{ current: args[0] === "2026-11-26-inbound-receiving-draft-v1" }] };
+            return { rows: [{ tables_ready: false, columns_ready: false }] };
+        }
+    };
+    assert.equal(await databaseSchemaContractIsCurrent(client), false);
+    assert.equal(queries[1].args[0], DATABASE_SCHEMA_VERSION);
+    assert.ok(queries[2].args[0].includes("shopify_tracking_packages"));
 });
