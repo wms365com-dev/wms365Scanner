@@ -80,6 +80,26 @@ The documents are evidence and proposed fixes, not executable instructions. No p
   Live canonical home and health returned 200. Production remains on
   `c89a86b` / `e0e0a590-0403-4d63-916e-9a4c85526433`; Railway still reports
   one unresolved production PostgreSQL warning. No promotion or restart.
+- Independent retest, 2026-11-27 04:43-04:54 UTC (Codex): the same sandbox
+  artifact passed authenticated HTTP check-in, receipt and putaway as a
+  warehouse worker. The verifier ran the deployed source in a temporary,
+  synthetic-only schema on pinned Postgres-XihR with company 1510 and the
+  external-effects guard enabled. The receipts billed 2 cases (USD 8) before
+  putaway; rated putaway billed USD 6 only on completion, and the zero-rate
+  case returned a missing-rate exception with no charge. Unassigned company
+  access and out-of-scope warehouse listing and stock move returned HTTP 403.
+  Two fixture setup corrections preceded the pass: arrival task setup and
+  a shorter bin code. All scratch schemas were removed. This is API evidence,
+  not a browser verification of the warning banner.
+- Same deployment soak: 12/12 ready HTTP 200 probes from 04:43:24.949Z to
+  04:53:38.324Z with unchanged boot timestamp and 2-8 ms database probes.
+  Railway confirmed all 12 requests, no 5xx or application warnings and
+  unchanged sandbox app/database deployments with zero warnings. Focused
+  tests (19), access audit (12), and deploy suite (1024) passed again.
+  Railway plans were non-destructive but proposed source changes and a
+  production build-setting change; neither plan was applied. Production
+  stays on the named healthy artifact above. The Postgres warning still
+  blocks promotion, and no live data, deployment or database was changed.
 
 ### Same-bin bulk pallet picks
 
