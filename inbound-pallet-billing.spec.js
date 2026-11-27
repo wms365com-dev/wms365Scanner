@@ -1,5 +1,7 @@
 const test = require("node:test");
 const assert = require("node:assert/strict");
+const { readFileSync } = require("node:fs");
+const { runInNewContext } = require("node:vm");
 
 const {
     PORTAL_PALLET_SIZE_TYPES,
@@ -16,6 +18,45 @@ function rollupsByFee(rollups) {
             .sort(([left], [right]) => left.localeCompare(right))
     );
 }
+
+test("mobile receipt retains missing-rate warnings without losing the putaway next step", async () => {
+    const page = readFileSync(require.resolve("./index.html"), "utf8").replace(/\r\n/g, "\n");
+    const readFunction = (signature) => {
+        const start = page.indexOf(signature);
+        const end = page.indexOf("\n        }\n", start);
+        assert.ok(start >= 0 && end > start, `Missing function ${signature}`);
+        return page.slice(start, end + "\n        }".length);
+    };
+    const line = {
+        dataset: { mobileInboundLine: "88", mobileInboundSku: "TEST-SKU" },
+        querySelector: (selector) => ({ value: {
+            "[data-mobile-inbound-qty]": "2",
+            "[data-mobile-inbound-location]": "TEST-REC"
+        }[selector] || "" })
+    };
+    const card = { querySelector: () => null, querySelectorAll: () => [line] };
+    const run = runInNewContext(readFunction("function showInboundStatusFeedback(")
+        + "\n" + readFunction("async function receiveMobileInboundFromCard(")
+        + "\nreceiveMobileInboundFromCard;", {
+        norm: String,
+        readDocumentsFromInputs: async () => [{}],
+        uploadMobileInboundDocuments: async () => {},
+        mobileInboundProofSummary: () => "",
+        runActionWithFeedback: (_, action) => action(),
+        ui: { mobileInboundArrivalMessage: {} },
+        updatePortalInboundStatus: async () => ({ billingExceptions }),
+        showMessage: (_element, text, tone) => { feedback = { text, tone }; }
+    });
+    let feedback;
+    let billingExceptions = [{ code: "MISSING_BILLING_RATE", message: "No charge was posted." }];
+    await run({ id: "1", inboundCode: "TEST-INBOUND" }, card, {});
+    assert.equal(feedback.tone, "warning");
+    assert.match(feedback.text, /Use Put Away Stock.*Billing exception: No charge was posted\./);
+    billingExceptions = [];
+    await run({ id: "1", inboundCode: "TEST-INBOUND" }, card, {});
+    assert.equal(feedback.tone, "success");
+    assert.doesNotMatch(feedback.text, /Billing exception/);
+});
 
 test("receipt and putaway charge at their own events; an unset enabled rate creates no charge", async () => {
     const client = createMockBillingClient({

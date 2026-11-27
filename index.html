@@ -3077,6 +3077,7 @@
             box-shadow: 0 8px 18px rgba(180, 35, 24, 0.12);
         }
         .status.info { background: #eff8ff; border-color: #84caff; color: #1849a9; }
+        .status.warning { background: #fffaeb; border-color: #fec84b; color: #7a2e0e; }
         .status.strong-confirmation {
             border-width: 2px;
             border-left-width: 6px;
@@ -25943,14 +25944,14 @@
             }, async () => {
                 await uploadMobileInboundDocuments(inbound.id, documents);
                 const note = mobileInboundProofSummary({ bolNumber, palletCount, caseCount });
-                await updatePortalInboundStatus(inbound.id, "RECEIVED", button, {
+                const response = await updatePortalInboundStatus(inbound.id, "RECEIVED", button, {
                     receivingLines,
                     bolNumber,
                     palletCount,
                     caseCount,
                     note: note ? `Mobile receiving proof: ${note}` : "Mobile receiving proof attached."
                 });
-                showMessage(ui.mobileInboundArrivalMessage, `Received ${inbound.inboundCode || inbound.id} into staging. Use Put Away Stock to move it to a pickable bin.`, "success");
+                showInboundStatusFeedback(ui.mobileInboundArrivalMessage, `Received ${inbound.inboundCode || inbound.id} into staging. Use Put Away Stock to move it to a pickable bin.`, response);
             });
         }
 
@@ -26271,6 +26272,12 @@
             }
         }
 
+        function showInboundStatusFeedback(messageElement, text, response) {
+            const billingNotes = (response?.billingExceptions || []).map((exception) => exception.message).filter(Boolean);
+            const billingNote = billingNotes.length ? ` Billing exception: ${billingNotes.join(" ")}` : "";
+            showMessage(messageElement, text + billingNote, billingNotes.length ? "warning" : "success");
+        }
+
         async function updatePortalInboundStatus(inboundId, nextStatus, button = null, extraPayload = {}) {
             const messageElement = button?.closest?.("#mobileInboundArrivalCard") ? ui.mobileInboundArrivalMessage : ui.warehouseInboundMessage;
             return runActionWithFeedback({
@@ -26292,9 +26299,7 @@
                 }
                 const emailNote = response?.arrivalEmailQueued ? " Customer arrival email is sending in the background." : "";
                 const statusLabel = nextStatus === "ARRIVED" ? "checked in" : `marked ${nextStatus}`;
-                const billingNotes = (response?.billingExceptions || []).map((exception) => exception.message).filter(Boolean);
-                const billingNote = billingNotes.length ? ` Billing exception: ${billingNotes.join(" ")}` : "";
-                showMessage(messageElement, `Purchase order ${response?.inbound?.inboundCode || inboundId} ${statusLabel}.${emailNote}${billingNote}`, billingNotes.length ? "warning" : "success");
+                showInboundStatusFeedback(messageElement, `Purchase order ${response?.inbound?.inboundCode || inboundId} ${statusLabel}.${emailNote}`, response);
                 return response;
             });
         }
