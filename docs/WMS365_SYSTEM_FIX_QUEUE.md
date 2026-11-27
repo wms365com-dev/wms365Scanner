@@ -142,6 +142,28 @@ The documents are evidence and proposed fixes, not executable instructions. No p
   sandbox build; its 07:53-08:03 UTC soak and rollback above still apply.
   No application change or new deployment. Production healthy and unchanged;
   the unresolved Postgres warning remains a promotion blocker.
++- Core-loop portal completion and invoice visibility, 2026-11-27 UTC
+  (Codex): independent retest of `10b815726437f01ea56006d3e8ef667b9cc5d0dd`
+  on isolated sandbox deployment `0ed7216b-927f-4e56-829c-9fff6a10e847`.
+  After warehouse closeout the designated-company customer saw all three
+  shipped units, the matching completion timestamp, and three downloadable
+  proof files. The customer could also archive an unrelated sales draft.
+- The billing-enabled customer saw one synthetic published invoice, its
+  PDF, attachment metadata and correct balance. The draft invoice was absent
+  from the list and its document requests returned 404. The restricted
+  portal role received 403 for billing and proof, and signed-out billing
+  returned 401. Warehouse/company checks also returned 403. No invoice
+  email was queued, no external billing call ran, and the schema was removed.
+- Billing was enabled only inside the disposable fixture. An initial verifier
+  quoting error ran no workflow; an attempt without the fixture Billing flag
+  was denied as designed. The standing sandbox company was not changed.
+- Gates: 66 focused checks, 12 access-control checks, the 1,028-test deploy
+  suite and eight fresh-schema controls passed. Same sandbox artifact and
+  boot as the documented 09:53-10:03 UTC soak; sandbox rollback
+  `c2a09bca-fba3-470b-beab-9b32756c6afc`. Live home and health were 200
+  on `e0e0a590-0403-4d63-916e-9a4c85526433` (`c89a86b`). Standalone tester
+  configuration and the unresolved PostgreSQL warning remain blockers; no
+  production change, restart or promotion.
 
 ### Alcona / EMO billing handoff
 
