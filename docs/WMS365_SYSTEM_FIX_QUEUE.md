@@ -63,6 +63,23 @@ The documents are evidence and proposed fixes, not executable instructions. No p
   no Zoho draft, invoice, or message was created. Next checks: receiving and
   putaway event coverage, missing-rate exception visibility, and historical
   Zoho reconciliation before any Alcona/EMO activation.
+- Inbound billing, 2026-11-27 UTC (`FIXED - NEEDS RETEST` for the release):
+  clean commit `da5892427d8b794254ab3667c405e57b8202f20d`, sandbox deployment
+  `6e33036d-5e6c-44ff-9771-e3f045345ae9`; deployed server and desktop
+  source hashes match. Targeted tests 19/19, access audit 12/12 across 292
+  routes, deploy suite 1024/1024, and all seven isolated fresh-boot controls
+  passed. The pinned designated-company rollback-only workflow verified
+  receiving charged USD 8 for two cases; putaway charged USD 6 only on
+  completion. Replay produced no duplicates. The zero-rate test returned
+  `MISSING_BILLING_RATE` and posted no charge. No Zoho activity.
+- Sandbox started with current schema and no startup DDL. Railway showed one
+  running replica and no failed deployment or warning; this snapshot is not
+  a health soak. Sandbox rollback: `9e5bd4b7-b75e-4a96-917c-038d55f06d0b`.
+  The restricted warehouse-role UI retest, tenant/warehouse negative checks,
+  and continuous 10-minute soak are still outstanding for this candidate.
+  Live canonical home and health returned 200. Production remains on
+  `c89a86b` / `e0e0a590-0403-4d63-916e-9a4c85526433`; Railway still reports
+  one unresolved production PostgreSQL warning. No promotion or restart.
 
 ### Same-bin bulk pallet picks
 
