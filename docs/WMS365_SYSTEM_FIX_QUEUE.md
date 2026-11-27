@@ -103,6 +103,23 @@ The documents are evidence and proposed fixes, not executable instructions. No p
   (`c89a86b`); Railway still reports one PostgreSQL warning. No promotion,
   live transaction, or PostgreSQL restart.
 
+- Core-loop LTL proof closeout, 2026-11-27 UTC (Codex): independent retest
+  of `10b815726437f01ea56006d3e8ef667b9cc5d0dd` on isolated sandbox deployment
+  `0ed7216b-927f-4e56-829c-9fff6a10e847`. The designated-company warehouse
+  worker shipped and reopened a three-unit, one-pallet order (HTTP 200);
+  the shipment timestamp and three confirmed units persisted, stock reached
+  zero, and all three synthetic proof downloads matched the saved bytes.
+- Negative checks: missing load photo or unchecked packing-slip quantities
+  returned HTTP 400 and left the order staged, stock unchanged and no proof
+  attached. Unassigned company and warehouse reads and unassigned company
+  proof download returned HTTP 403. No outbound email or store confirmation
+  was queued. Scratch schema removed. This covered ordinary freight proof,
+  not the separately documented super-admin waiver or portal invoice flow.
+- Gates: 66 focused, 12 access-control, 1,028 deploy and eight fresh-schema
+  checks passed. Same deployment and boot as the documented 09:53-10:03 UTC
+  soak above. Sandbox rollback: `c2a09bca-fba3-470b-beab-9b32756c6afc`. Live
+  home and health were 200 on `e0e0a590-0403-4d63-916e-9a4c85526433` (`c89a86b`).
+  The unresolved PostgreSQL warning still blocks promotion. No live changes.
 - [Tester intake and retest scope](WMS365_CORE_LOOP_TESTER_INTAKE_20261126.md).
   Reported P0s: portal access and order visibility, dedicated-bin receiving and
   cancellation, and truthful short-shipment packing slips. Source inspection
