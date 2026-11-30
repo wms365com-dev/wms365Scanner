@@ -439,6 +439,14 @@ The documents are evidence and proposed fixes, not executable instructions. No p
 - Seven focused tests, 12 access-control checks, and 1,014 deployment checks passed. Railway config plans had zero destructive changes and were not applied. Sandbox deployment `aefe9eb5-4b25-4b70-9bad-df9f42b15319` succeeded; health and all seven isolated fresh-schema checks passed with external effects disabled.
 - Restricted warehouse-user API retest passed inside the pinned sandbox on the exact candidate: a dedicated bin saved 3 of 5 units and moved the receipt to `RECEIVED_PENDING_PUTAWAY`; the shared bin returned HTTP 409 and left it `ARRIVED`. The disposable verification schema was removed. The adjacent authenticated task and inbound scope verifier also passed, including cross-company HTTP 403 and wrong-warehouse exclusion.
 - `BLOCKED` for promotion: review of the actual desktop Save Purchase Order path found that it still excludes the Receiving Entry fields and resets the form after saving. Posting with Mark Received passes, but saving first can still lose the selected bin. The ten-minute soak was stopped after finding this gap. Production was not changed; deployment `d5956d54-94d7-405b-ad9e-d4175bdaf800` remains the rollback candidate.
+- November 30 18:28Z cumulative check: confirmed `ebf3182` is in exact
+  candidate `2fbeaab`; all 14 receiving fallback, draft, direct-putaway,
+  and bin/scope tests passed. Sandbox deployment `5b4b5384-9dbb-4b93-9092-ea4e53cc3c7a`
+  and Postgres-XihR remained online without warnings or failures. This did
+  not reproduce the reported intermittent default REC path in an authenticated
+  browser; leave that issue open. Production home and health remained HTTP 200
+  and fully ready on `e0e0a590-0403-4d63-916e-9a4c85526433`; the existing
+  production PostgreSQL warning still blocks promotion. No deploy or restart.
 - #22 / #35 / #38 retest and warehouse-scope repair (Codex, 2026-11-27 UTC):
   `10b815726437f01ea56006d3e8ef667b9cc5d0dd` checks assigned company and
   warehouse on the locked PO before applying status changes. Existing
