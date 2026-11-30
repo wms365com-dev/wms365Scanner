@@ -93,6 +93,14 @@ The documents are evidence and proposed fixes, not executable instructions. No p
   the warning is resolved and the immutable remote ref is verified. No deploy
   or restart; the sandbox workflow, fresh-boot, and soak evidence above holds
   for the unchanged deployed candidate.
+- Release branch prepared on November 30 at the owner's request:
+  published `origin/codex/release-2fbeaab` and verified its remote head is
+  `2fbeaab781a154ea36c05b22cdafccd899b817b5`. Before publishing, confirmed
+  neither live Railway environment watched the branch and repository CI
+  did not deploy it. After publication, production still showed the same
+  successful application deployment with no pending rollout and one active
+  PostgreSQL warning. The candidate remains blocked; PostgreSQL was not
+  restarted and Railway configuration was not changed.
 
 ### November 27 tester follow-up
 
