@@ -135,6 +135,18 @@ The documents are evidence and proposed fixes, not executable instructions. No p
   not repeated in this check. Production health remained ready on the named
   rollback, with the same unresolved PostgreSQL warning. No deployment or
   restart was performed.
+- November 30 16:26Z authenticated Moves retest: exact deployed `2fbeaab`,
+  sandbox `5b4b5384-9dbb-4b93-9092-ea4e53cc3c7a`, isolated Postgres-XihR.
+  The pinned company 1510 worker moved 2 of 5 units, replayed without a
+  duplicate, then moved the remaining 3 with Full BIN Move (all HTTP 200).
+  Both routes denied an unassigned warehouse and an unassigned company
+  (four HTTP 403s); denied calls left stock unchanged. The first fixture
+  inherited company access via its warehouse; assigning its negative user
+  to an unrelated test warehouse corrected the fixture. Both scratch schemas
+  were removed. Sandbox health returned 200 with its original soak boot;
+  the 31 focused tests and full/fresh controls above still apply. Production
+  returned HTTP 200 on the named rollback; the warning persists. No promotion,
+  restart, production data access, or external effects.
 - #42-#45 follow-up: investigate standing portal PO entitlement separately
   from receiving and worker role permissions; the prior sandbox check found
   `INBOUND_NOTICES` off for the designated test company. Separately reproduce
