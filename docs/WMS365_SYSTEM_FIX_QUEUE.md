@@ -137,6 +137,14 @@ The documents are evidence and proposed fixes, not executable instructions. No p
   schema, configuration, deployment, restart, or customer data was changed.
   The Railway warning remains active. Do not restore the narrower check on
   a populated table after allowing drafts without first reviewing those rows.
+- November 30 22:29Z preflight: production home and health returned HTTP 200
+  on the named rollback. Catalog-only inspection confirmed PostgreSQL 18.7
+  (sandbox proof used 18.6), with `DRAFT` still excluded and no conflicting
+  DDL lock or waiter in that snapshot. This is not a maintenance window
+  guarantee. The exact remote candidate is unchanged; all 12 access checks,
+  1,032 deploy tests, and eight isolated fresh-schema checks passed again.
+  The Railway warning and legacy constraint still block promotion. No
+  production schema, deployment, configuration, or data was changed.
 
 ### November 27 tester follow-up
 
