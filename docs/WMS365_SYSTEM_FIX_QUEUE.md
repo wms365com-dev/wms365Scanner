@@ -71,6 +71,17 @@ The documents are evidence and proposed fixes, not executable instructions. No p
   were HTTP 200 on named production rollback `e0e0a590-0403-4d63-916e-9a4c85526433`
   (`c89a86b`). The unresolved PostgreSQL warning blocks production promotion.
   No live customer data, production deploy or restart in this retest.
+- November 30 UTC revalidation (Codex): clean documentation head `9f738d0`;
+  deployed sandbox server matched exact candidate `2fbeaab` on
+  `5b4b5384-9dbb-4b93-9092-ea4e53cc3c7a`. Ran 19 focused tests, all 12
+  access-control checks, and all 1,032 deploy tests with no failures. All
+  eight fresh-schema checks passed on isolated Postgres-XihR. At 14:28Z,
+  sandbox health was fully ready with its November 27 boot timestamp;
+  the authenticated workflow and 11-sample soak remain documented above.
+  Live home and health returned HTTP 200 at 14:25Z on named rollback
+  `e0e0a590-0403-4d63-916e-9a4c85526433` (`c89a86b`). Railway still showed
+  one unresolved production PostgreSQL warning. No promotion, restart,
+  or live transaction was performed.
 
 ### November 27 tester follow-up
 
