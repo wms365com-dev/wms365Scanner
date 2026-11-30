@@ -447,6 +447,19 @@ The documents are evidence and proposed fixes, not executable instructions. No p
   browser; leave that issue open. Production home and health remained HTTP 200
   and fully ready on `e0e0a590-0403-4d63-916e-9a4c85526433`; the existing
   production PostgreSQL warning still blocks promotion. No deploy or restart.
+- November 30 19:26Z authenticated receiving retest: pinned company 1510 on
+  exact `2fbeaab`, sandbox `5b4b5384-9dbb-4b93-9092-ea4e53cc3c7a`. An
+  assigned warehouse worker received 2 units into the configured, non-pickable
+  REC bin, 3 into a valid explicit bin despite a wrong-warehouse header
+  fallback, and 1 via confirmed direct putaway. All returned HTTP 200; only
+  direct putaway returned `PUTAWAY_COMPLETE`. An unassigned warehouse worker
+  got HTTP 403 and a wrong-warehouse direct bin got HTTP 409; both left the
+  receipt `ARRIVED` and stock unchanged. Final balances were 2 at REC and 4
+  at storage, zero at the wrong warehouse. The isolated scratch schema was
+  removed; sandbox health was fully ready with the original soak boot. The
+  reported browser intermittency was not reproduced by this API test and
+  stays open. Production home and health stayed HTTP 200 on the named rollback;
+  the PostgreSQL warning is unchanged. No promotion, restart, or external effects.
 - #22 / #35 / #38 retest and warehouse-scope repair (Codex, 2026-11-27 UTC):
   `10b815726437f01ea56006d3e8ef667b9cc5d0dd` checks assigned company and
   warehouse on the locked PO before applying status changes. Existing
