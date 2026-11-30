@@ -107,6 +107,20 @@ The documents are evidence and proposed fixes, not executable instructions. No p
   sandbox remained online on `5b4b5384-9dbb-4b93-9092-ea4e53cc3c7a`.
   Railway still reported one production PostgreSQL warning and no queued
   rollout. No runtime change; the recorded sandbox workflows and soak stand.
+- November 30 21:26Z: production homepage and `/api/health` were fully
+  ready on `e0e0a590-0403-4d63-916e-9a4c85526433`; the PostgreSQL warning
+  persisted. **Additional release blocker: legacy PO draft schema.** A
+  catalog-only read found production `portal_inbounds_status_check` does
+  not allow `DRAFT`, while the exact sandbox `2fbeaab` deployment
+  `5b4b5384-9dbb-4b93-9092-ea4e53cc3c7a` does. In a disposable Postgres-XihR
+  schema, replacing only that check with the production definition and
+  removing the version marker reproduced the gap: `2fbeaab` reported ready
+  even before updating the marker; the additive migration also left `DRAFT`
+  disallowed. Fresh boot itself allows it. The fixture was rolled back and
+  the scratch schema removed. All 16 focused inbound and fresh-start tests
+  passed, but did not detect this mismatch. Keep promotion blocked pending
+  a tested existing-schema upgrade and authenticated draft retest. Do not
+  modify production schema or restart PostgreSQL to work around this result.
 
 ### November 27 tester follow-up
 
