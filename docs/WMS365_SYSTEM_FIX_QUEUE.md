@@ -101,6 +101,12 @@ The documents are evidence and proposed fixes, not executable instructions. No p
   successful application deployment with no pending rollout and one active
   PostgreSQL warning. The candidate remains blocked; PostgreSQL was not
   restarted and Railway configuration was not changed.
+- November 30 20:27Z: the remote branch still resolved to exact `2fbeaab`.
+  Twenty focused BOL, company-profile, and Moves isolation checks passed.
+  Production home and health were HTTP 200 on the same named rollback;
+  sandbox remained online on `5b4b5384-9dbb-4b93-9092-ea4e53cc3c7a`.
+  Railway still reported one production PostgreSQL warning and no queued
+  rollout. No runtime change; the recorded sandbox workflows and soak stand.
 
 ### November 27 tester follow-up
 
