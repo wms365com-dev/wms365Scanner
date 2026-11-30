@@ -82,6 +82,17 @@ The documents are evidence and proposed fixes, not executable instructions. No p
   `e0e0a590-0403-4d63-916e-9a4c85526433` (`c89a86b`). Railway still showed
   one unresolved production PostgreSQL warning. No promotion, restart,
   or live transaction was performed.
+- November 30 17:28Z release check: production home and health were HTTP 200
+  with full readiness on the same named rollback. In the preceding hour,
+  the sampled PostgreSQL logs showed 23 successful archive pushes and no
+  warning/error entries, but Railway still reported one active warning.
+  The logs do not identify or clear that alert. Sixteen focused receiving,
+  inbound-draft, and profile tests and all 12 access checks passed on the
+  unchanged candidate. The local `codex/release-2fbeaab` points to the
+  verified SHA; no matching ref exists on `origin` yet. Do not promote until
+  the warning is resolved and the immutable remote ref is verified. No deploy
+  or restart; the sandbox workflow, fresh-boot, and soak evidence above holds
+  for the unchanged deployed candidate.
 
 ### November 27 tester follow-up
 
