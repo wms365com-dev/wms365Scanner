@@ -121,6 +121,22 @@ The documents are evidence and proposed fixes, not executable instructions. No p
   passed, but did not detect this mismatch. Keep promotion blocked pending
   a tested existing-schema upgrade and authenticated draft retest. Do not
   modify production schema or restart PostgreSQL to work around this result.
+- November 30 sandbox-only repair proof: on the exact `2fbeaab` runtime
+  with the legacy check in a populated disposable Postgres-XihR schema
+  (PostgreSQL 18.6), added a widening check as `NOT VALID`, validated it
+  while another session held a normal write lock, then swapped it for the
+  legacy check in a bounded transaction. With the writer active the swap
+  timed out and rolled back, preserving both checks. After releasing the
+  writer the swap succeeded; the existing submitted PO was unchanged,
+  authenticated draft creation went from HTTP 500 to 201, wrong-tenant
+  creation returned 403, and an invalid status was still rejected. Both
+  scratch schemas were removed; the initial fixture lacked portal billing
+  entitlement and was corrected only in scratch. A separately reviewed
+  schema migration could preserve exact `2fbeaab`; a new release could
+  instead carry the migration and a readiness regression test. No production
+  schema, configuration, deployment, restart, or customer data was changed.
+  The Railway warning remains active. Do not restore the narrower check on
+  a populated table after allowing drafts without first reviewing those rows.
 
 ### November 27 tester follow-up
 
