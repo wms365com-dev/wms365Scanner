@@ -126,6 +126,15 @@ The documents are evidence and proposed fixes, not executable instructions. No p
   Production homepage and health both returned 200 on named rollback
   `e0e0a590-0403-4d63-916e-9a4c85526433` (`c89a86b`). The unexplained
   production PostgreSQL warning remains a blocker; no promotion or restart.
+- November 30 15:24Z cumulative-candidate check: 31 Move Item, Full BIN Move,
+  designated-company and isolation tests passed on the clean `2fbeaab` runtime
+  baseline. On sandbox `5b4b5384-9dbb-4b93-9092-ea4e53cc3c7a`, both deployed
+  server and desktop files matched `2fbeaab`, and health was fully ready on
+  the same boot as the portal candidate soak above. This adds focused test
+  evidence; the authenticated Moves workflow above was on `39b58ad` and was
+  not repeated in this check. Production health remained ready on the named
+  rollback, with the same unresolved PostgreSQL warning. No deployment or
+  restart was performed.
 - #42-#45 follow-up: investigate standing portal PO entitlement separately
   from receiving and worker role permissions; the prior sandbox check found
   `INBOUND_NOTICES` off for the designated test company. Separately reproduce
