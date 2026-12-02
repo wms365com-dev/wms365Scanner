@@ -41614,8 +41614,11 @@ async function preparePortalOrderBillOfLading(client, fullOrder, scopedOrder, in
         await client.query(
             `update portal_orders
              set shipment_method=$2, shipped_carrier_name=$3, shipped_tracking_reference=$4,
-                 outbound_total_pallets=$5, routing_total_weight=$6, routing_weight_uom=$7,
-                 routing_requested_delivery_date=$8, updated_at=now()
+                 outbound_total_pallets=$5,
+                 routing_total_weight=case when routed_at is null then $6 else routing_total_weight end,
+                 routing_weight_uom=case when routed_at is null then $7 else routing_weight_uom end,
+                 routing_requested_delivery_date=case when routed_at is null then $8 else routing_requested_delivery_date end,
+                 updated_at=now()
              where id=$1`,
             [fullOrder.id, shipment.shipment_method, shipment.carrier_name, shipment.tracking_reference,
                 Number(shipment.total_pallets) || 0, shipment.total_weight, shipment.weight_uom,

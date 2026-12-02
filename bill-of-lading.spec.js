@@ -6,7 +6,8 @@ const path = require("node:path");
 const {
     getPortalOrderBolShipmentEntries,
     getPortalOrderBillOfLadingReadiness,
-    buildPortalOrderBillOfLadingPdfAttachment
+    buildPortalOrderBillOfLadingPdfAttachment,
+    preparePortalOrderBillOfLading
 } = require("./server.js");
 
 function stagedFreightOrder(overrides = {}) {
@@ -190,6 +191,63 @@ test("non-Alcona BOLs preserve their configured pound unit", () => {
     const [shipment] = getPortalOrderBolShipmentEntries(stagedFreightOrder());
     assert.equal(shipment.weightUom, "LB");
     assert.equal(shipment.totalWeight, 1200);
+});
+
+test("a routed order's BOL uses the shipment weight instead of the booked weight", () => {
+    const order = stagedFreightOrder({
+        routedAt: "2026-09-01T14:00:00Z",
+        routingWeightUom: "KG",
+        routingTotalWeight: 500
+    });
+    order.warehouseShipments[0].totalWeight = 1250;
+    const [shipment] = getPortalOrderBolShipmentEntries(order);
+    assert.equal(shipment.weightUom, "KG");
+    assert.equal(shipment.totalWeight, 566.99);
+    const pdf = buildPortalOrderBillOfLadingPdfAttachment(order).content.toString("utf8");
+    assert.match(pdf, /567\.0 KG/);
+    assert.doesNotMatch(pdf, /500\.0 KG/);
+    assert.equal(order.routingTotalWeight, 500);
+});
+
+test("BOL preparation writes actual shipment values but only updates the routing fallback before routing", async () => {
+    const order = stagedFreightOrder({ routedAt: "2026-09-01T14:00:00Z" });
+    const shipment = {
+        id: 501, order_id: 9001, account_name: order.accountName,
+        status: "STAGED", shipment_method: "LTL_FREIGHT", carrier_name: "Day & Ross",
+        total_pallets: 2, total_weight: 1200, weight_uom: "LB", delivery_date: "2026-09-03"
+    };
+    let orderUpdate;
+    const client = {
+        async query(sql, args) {
+            if (sql.includes("select s.*, o.order_code")) return { rows: [shipment] };
+            if (sql.includes("update warehouse_shipments")) {
+                [shipment.total_weight, shipment.weight_uom, shipment.delivery_date] = args.slice(10, 13);
+            } else if (sql.includes("select * from warehouse_shipments where order_id")) {
+                return { rows: [shipment] };
+            } else if (sql.includes("update portal_orders")) {
+                orderUpdate = { sql, args };
+            } else {
+                assert.match(sql, /insert into activity_log/);
+            }
+            return { rows: [] };
+        }
+    };
+    await preparePortalOrderBillOfLading(client, order, order, {
+        shipments: [{ shipmentId: "501", totalPallets: 2, totalWeight: 570, weightUom: "KG", deliveryDate: "2026-09-04" }]
+    });
+    assert.deepEqual([shipment.total_weight, shipment.weight_uom, shipment.delivery_date], [570, "KG", "2026-09-04"]);
+    assert.deepEqual(orderUpdate.args.slice(5), [570, "KG", "2026-09-04"]);
+    for (const [column, parameter] of [["routing_total_weight", 6], ["routing_weight_uom", 7], ["routing_requested_delivery_date", 8]]) {
+        assert.ok(orderUpdate.sql.includes(`${column}=case when routed_at is null then $${parameter} else ${column} end`));
+    }
+});
+
+test("BOL preparation rejects a shipment outside warehouse scope before querying", async () => {
+    const order = stagedFreightOrder();
+    const client = { async query() { assert.fail("No database write may follow an out-of-scope shipment"); } };
+    await assert.rejects(preparePortalOrderBillOfLading(client, order, order, {
+        shipments: [{ shipmentId: "999" }]
+    }), /outside your assigned warehouse/);
 });
 
 test("BOL routes and UI preserve warehouse access controls and staged-only visibility", () => {
