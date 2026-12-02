@@ -210,6 +210,38 @@ The documents are evidence and proposed fixes, not executable instructions. No p
   home and health were 200 on `e0e0a590-0403-4d63-916e-9a4c85526433`.
   The PostgreSQL warning and previously verified live PO draft constraint
   still block the release. No production change or restart occurred.
+- #41 December 2 10:18Z BOL fix, sandbox verified only: reviewed application
+  baseline `2fbeaab` plus the focused change
+  `6745ba2a717820214e391c6a99df97a966aef887`. BOL preparation saves actual
+  shipment weight, unit, and delivery date without replacing booked routing
+  values on an already-routed order. The unrouted fallback remains unchanged.
+- The 42 focused tests, 12 access checks across 292 routes, and deploy gate
+  (10 preflight, 1,035 suite tests) passed. The read-only Railway plans
+  were not applied. The exact Git archive was deployed only to
+  customer-sandbox as `4d806717-550d-42ec-a897-fe8afed963c8`; the running
+  server blob matched the commit. Fresh boot in isolated Postgres-XihR passed
+  all eight schema controls. Named sandbox rollback:
+  `5b4b5384-9dbb-4b93-9092-ea4e53cc3c7a` (`2fbeaab`).
+- Company 1510 warehouse worker prepared and reopened a staged order, with
+  1,250 LB actual shipment weight and a separate actual delivery date. The
+  booked 1,000 LB and booked delivery date stayed unchanged, and the PDF
+  showed the actual weight. The unrouted fallback worked; wrong-company and
+  wrong-warehouse requests each returned 403. No inventory was posted, no
+  external side effects were enabled, and the disposable schema was removed.
+- Soak: 11 of 11 probes returned 200 with app, database, schema, and entry
+  routes ready from 10:25:26.580Z through 10:35:26.607Z, all on the same boot.
+  Sandbox app and Postgres-XihR each retained one running replica, with no
+  crashes, unresolved notices, pending work, or bounded runtime/HTTP errors.
+  The sole build advisory was that caching was disabled.
+- Keep #41 open for the separately reported ship modal, not exercised here.
+  No production promotion or restart. Production remained healthy on
+  `app.wms365.co` at named rollback
+  `e0e0a590-0403-4d63-916e-9a4c85526433` (`c89a86b`), with home and
+  health HTTP 200 at 10:35:49Z. One production PostgreSQL warning and the
+  previously verified PO draft constraint remain unresolved. The bare
+  `wms365.co` hostname separately failed TLS; Railway reports that its DNS
+  target requires an update and its certificate is still issuing. DNS was
+  not changed. The remote ref `codex/release-2fbeaab` is unchanged.
 - Receiving: keep #22 / #35 / #38 open. Tester reports the default REC path
   is still blocked; manual override worked on Nov 27 after failing Nov 26.
   Reproduce both with company 1510, including save/reopen, and preserve
