@@ -575,6 +575,22 @@ The documents are evidence and proposed fixes, not executable instructions. No p
   reported browser intermittency was not reproduced by this API test and
   stays open. Production home and health stayed HTTP 200 on the named rollback;
   the PostgreSQL warning is unchanged. No promotion, restart, or external effects.
+- December 2 07:10Z retest on exact `2fbeaab` (clean docs head `f5633df`),
+  sandbox `5b4b5384-9dbb-4b93-9092-ea4e53cc3c7a`. In disposable Postgres-XihR,
+  a company 1510 warehouse worker saved and reopened the receiving draft
+  without posting stock. Confirmed direct receipt put 3 of 5 cases into
+  pickable stock; the wrong-warehouse bin returned 409. A scoped supervisor
+  cancelled a separate checked-in receipt without stock or charges; warehouse
+  worker cancellation and unassigned company/warehouse access returned 403.
+  Completed-receipt cancellation returned 400. External effects were disabled
+  and the scratch schema was removed. This was an API, not browser, retest.
+- All 23 focused tests, 12 access checks across 292 routes, 1,032 deploy
+  tests, and eight fresh-schema controls passed. The immutable ref still
+  matched; sandbox remained ready on its original 17:15-17:25Z soak boot.
+  Sandbox rollback `c2dedf5f-5f3d-41d4-ade6-fea62585ea89`. Production home
+  and health were HTTP 200 on named rollback `e0e0a590-0403-4d63-916e-9a4c85526433`.
+  The PostgreSQL warning and the documented live PO draft constraint still
+  block promotion. No production transaction, deployment, or restart occurred.
 - #22 / #35 / #38 retest and warehouse-scope repair (Codex, 2026-11-27 UTC):
   `10b815726437f01ea56006d3e8ef667b9cc5d0dd` checks assigned company and
   warehouse on the locked PO before applying status changes. Existing
