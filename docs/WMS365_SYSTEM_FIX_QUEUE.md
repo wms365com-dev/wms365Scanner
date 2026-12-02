@@ -188,6 +188,28 @@ The documents are evidence and proposed fixes, not executable instructions. No p
   locked; independently verify a separate actual shipment weight can be saved
   and displayed in the order, shipment and documents, using the company unit
   rules. Do not backfill the live order as part of the retest.
+- #41 December 2 09:14Z: reproduced a related BOL-path defect on exact
+  `2fbeaab` (clean docs head `0b60fe1`), sandbox
+  `5b4b5384-9dbb-4b93-9092-ea4e53cc3c7a`. In disposable Postgres-XihR an
+  authenticated company 1510 worker prepared a BOL for an already-routed
+  staged order. Both prepare and reopen returned 200. Actual shipment weight
+  saved as 1,250 LB, but the booked order routing weight also changed from
+  1,000 to 1,250 LB. The order stayed staged, no inventory posted, the
+  wrong-company and wrong-warehouse cases returned 403, and the scratch
+  schema was removed. An initial fixture used the wrong shipment-line column
+  names and never reached the API; the corrected retest reproduced the issue.
+- Keep #41 open. BOL preparation copies the shipment weight back onto the
+  routing fields in both the candidate and current production source; no live
+  transaction was used. This test did not exercise the separate ship modal.
+  Preserve the booked routing fields on routed orders; verify shipment weight
+  separately after reopening and on the BOL, including the configured unit.
+- 30 focused tests, 12 access checks across 292 routes, 1,032 deploy tests
+  and eight fresh-schema controls passed but do not cover this overwrite.
+  Exact immutable ref and original 17:15-17:25Z sandbox soak boot remain
+  unchanged. Sandbox rollback `c2dedf5f-5f3d-41d4-ade6-fea62585ea89`; live
+  home and health were 200 on `e0e0a590-0403-4d63-916e-9a4c85526433`.
+  The PostgreSQL warning and previously verified live PO draft constraint
+  still block the release. No production change or restart occurred.
 - Receiving: keep #22 / #35 / #38 open. Tester reports the default REC path
   is still blocked; manual override worked on Nov 27 after failing Nov 26.
   Reproduce both with company 1510, including save/reopen, and preserve
