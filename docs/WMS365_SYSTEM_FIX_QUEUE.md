@@ -326,6 +326,22 @@ The documents are evidence and proposed fixes, not executable instructions. No p
   HTTP 200 on production rollback `e0e0a590-0403-4d63-916e-9a4c85526433`.
   The production PostgreSQL warning and prior live PO draft blocker remain
   open. No production transaction, promotion, or restart occurred.
+- #33 December 2 08:09Z full-parcel retest: exact `2fbeaab`, clean docs head
+  `699dd8a`, sandbox `5b4b5384-9dbb-4b93-9092-ea4e53cc3c7a`. In disposable
+  Postgres-XihR, the designated-company warehouse worker shipped and reopened
+  all 3 units. The packing slip showed 3 requested, 3 shipped, and 0 back
+  ordered with no shortage or unverified notice. One shipping ledger entry
+  recorded -3, and stock was 0. Unassigned company and warehouse returned
+  403. No shipment email or Shopify confirmation was queued; the disposable
+  schema was removed. The initial verifier assumptions (a retained zero-stock
+  row and an untruncated long SKU in the PDF column) were corrected without
+  changing the candidate.
+- All 16 focused tests, 12 access checks, 1,032 deploy tests and eight
+  fresh-schema controls passed. Immutable ref and sandbox soak boot were
+  unchanged; sandbox rollback `c2dedf5f-5f3d-41d4-ade6-fea62585ea89`. Live
+  home and health were 200 on `e0e0a590-0403-4d63-916e-9a4c85526433`.
+  The production PostgreSQL warning and recorded legacy PO draft constraint
+  remain open. No production write, promotion, or restart occurred.
 - #33 full-parcel regression, 2026-11-27 UTC (Codex): independently tested
   exact commit `10b815726437f01ea56006d3e8ef667b9cc5d0dd` on isolated sandbox
   deployment `0ed7216b-927f-4e56-829c-9fff6a10e847`. An assigned
