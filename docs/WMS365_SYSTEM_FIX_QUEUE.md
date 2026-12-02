@@ -311,6 +311,21 @@ The documents are evidence and proposed fixes, not executable instructions. No p
   Catalog-only live check found all five tracking tables and twelve checked
   columns. Railway plans were not applied. Production promotion is still
   blocked by the unresolved Postgres warning; no promotion or restart.
+- #33 December 2 06:14Z retest on exact `2fbeaab` (clean documentation head
+  `733fa4d`), sandbox `5b4b5384-9dbb-4b93-9092-ea4e53cc3c7a`. In disposable
+  Postgres-XihR, the designated-company warehouse worker shipped 2 of 3
+  units and reopened the shipment (HTTP 200). The packing slip showed one
+  unit back ordered; unauthorized company and warehouse reads returned 403.
+  Shipment email and Shopify confirmations were not queued. A partial legacy
+  tracking schema correctly failed readiness; the additive migration restored
+  it without changing remaining stock. The scratch schema was removed.
+- All 41 focused tests, 12 access checks across 292 routes, 1,032 deploy tests
+  and eight fresh-schema controls passed. The immutable remote ref still
+  matched. Sandbox health stayed on the recorded 17:15-17:25Z soak boot;
+  rollback `c2dedf5f-5f3d-41d4-ade6-fea62585ea89`. Live home and health were
+  HTTP 200 on production rollback `e0e0a590-0403-4d63-916e-9a4c85526433`.
+  The production PostgreSQL warning and prior live PO draft blocker remain
+  open. No production transaction, promotion, or restart occurred.
 - #33 full-parcel regression, 2026-11-27 UTC (Codex): independently tested
   exact commit `10b815726437f01ea56006d3e8ef667b9cc5d0dd` on isolated sandbox
   deployment `0ed7216b-927f-4e56-829c-9fff6a10e847`. An assigned
