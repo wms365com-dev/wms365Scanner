@@ -242,6 +242,24 @@ The documents are evidence and proposed fixes, not executable instructions. No p
   `wms365.co` hostname separately failed TLS; Railway reports that its DNS
   target requires an update and its certificate is still issuing. DNS was
   not changed. The remote ref `codex/release-2fbeaab` is unchanged.
+- #41 December 2 20:17Z ship confirmation diagnostic: independently checked
+  the same sandbox deployment `4d806717-550d-42ec-a897-fe8afed963c8`
+  (`6745ba2` application source) on its original healthy boot. The deployed
+  desktop Ship Confirmation request includes pallet counts but no actual
+  weight or unit. The deployed request sanitizer also returned identical
+  output for two different supplied weights and units. This confirms that
+  the BOL repair does not address the separate ship confirmation path.
+  Company 1510 was verified read-only; no shipment was posted. Keep #41
+  open for a scoped weight input and persistence fix followed by an
+  authenticated warehouse-role retest and denied-scope checks.
+- Twelve focused BOL and shipment-confirmation tests, 12 access checks
+  across 292 routes, the deploy gate (10 preflight and 1,035 suite tests),
+  and all eight sandbox fresh-schema controls passed. The receiving migration rejected
+  the old schema and accepted the upgraded schema. The recorded sandbox
+  soak and rollback above are unchanged. Production home and health
+  returned 200 on `e0e0a590-0403-4d63-916e-9a4c85526433`; the existing
+  PostgreSQL warning and PO draft constraint still block the immutable
+  `2fbeaab` release. No promotion or restart.
 - Receiving: keep #22 / #35 / #38 open. Tester reports the default REC path
   is still blocked; manual override worked on Nov 27 after failing Nov 26.
   Reproduce both with company 1510, including save/reopen, and preserve
