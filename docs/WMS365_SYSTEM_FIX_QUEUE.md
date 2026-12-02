@@ -159,6 +159,24 @@ The documents are evidence and proposed fixes, not executable instructions. No p
   still reports one production PostgreSQL warning. No deploy, restart, or
   production write was performed.
 
+- December 2 04:11Z rollback retest: clean documentation head `1302eda`;
+  remote `codex/release-2fbeaab` still points to the exact sandbox candidate.
+  Isolated Postgres-XihR on sandbox `5b4b5384-9dbb-4b93-9092-ea4e53cc3c7a`
+  passed fresh candidate boot, the reviewed PO constraint widening, and
+  a boot of the hash-verified `c89a86b` rollback source without the old
+  schema marker. The rollback skipped startup DDL. The restricted portal
+  user for designated company 1510 signed in and read a draft, unauthenticated
+  listing returned 401, and the widened constraint remained validated.
+  The disposable schema and temporary server file were cleaned up. This
+  verifies rollback PO compatibility, not every rollback workflow.
+- All 41 focused tests, 12 access checks across 292 routes, and 1,032 deploy
+  tests passed. Railway plans proposed no destruction and left variables
+  unmanaged; neither plan was applied. The unchanged candidate retains its
+  recorded authenticated isolation checks and ten-minute soak. Production
+  home and health returned 200 on named rollback `e0e0a590-0403-4d63-916e-9a4c85526433`.
+  Railway still reported one PostgreSQL warning and the live PO constraint
+  still rejected `DRAFT`. No production promotion, write, or restart occurred.
+
 ### November 27 tester follow-up
 
 - Shipping: tester reported an end-to-end pass from create through ship, with
