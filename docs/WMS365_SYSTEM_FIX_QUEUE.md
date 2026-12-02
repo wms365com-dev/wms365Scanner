@@ -260,6 +260,35 @@ The documents are evidence and proposed fixes, not executable instructions. No p
   returned 200 on `e0e0a590-0403-4d63-916e-9a4c85526433`; the existing
   PostgreSQL warning and PO draft constraint still block the immutable
   `2fbeaab` release. No promotion or restart.
+- #41 December 2 21:26Z shipment-weight fix, sandbox verified only:
+  `cbb96c026b239241bcf8cea297cef71eafd8237c` adds optional measured
+  weight and unit to single-warehouse LTL/FTL Ship Confirmation. The
+  weight is stored on the existing shipment, not on the booked routing
+  fields, and shown after reopening. Unchanged callers can omit weight.
+  Parcel and split orders do not accept a shared freight weight; exact
+  Alcona orders store the measurement in kilograms.
+- Exact sandbox deployment `f3d3afd2-b0e0-4cbb-ba30-9f982fcaff9d`
+  matched the reviewed server and desktop blobs. Focused tests 41/41,
+  access checks 12/12 over 292 routes, deploy gate 10 preflight and 1,039
+  suite tests, and all eight fresh-schema checks passed. The isolated
+  receiving upgrade check also passed. Both Railway plans were reviewed
+  read-only and were not applied.
+- A restricted warehouse worker for company 1510 closed a staged
+  synthetic freight order, then reopened it and verified 575.125 KG
+  actual versus 1,000 LB booked. Stock posted once. Invalid unit and
+  parcel weight returned 400; unassigned company and warehouse reads and
+  writes each returned 403. External effects were disabled and the
+  isolated Postgres-XihR scratch schema was removed.
+- Soak: 11/11 ready probes on the same boot, 21:35:42.087Z to
+  21:45:42.153Z, with database probes 2-7 ms. Sandbox app and Postgres-XihR
+  each had one running replica, no active notices or recent failures,
+  and no sandbox runtime warning or proxy HTTP 5xx in the bounded logs.
+  Sandbox rollback: `4d806717-550d-42ec-a897-fe8afed963c8` (`6745ba2`).
+- Production home and health remained HTTP 200 on named rollback
+  `e0e0a590-0403-4d63-916e-9a4c85526433` (`c89a86b`). Production
+  PostgreSQL still has one warning and its PO check still excludes
+  `DRAFT`. No production promotion, deployment or restart. Do not
+  substitute this sandbox candidate for the separately pinned `2fbeaab`.
 - Receiving: keep #22 / #35 / #38 open. Tester reports the default REC path
   is still blocked; manual override worked on Nov 27 after failing Nov 26.
   Reproduce both with company 1510, including save/reopen, and preserve
