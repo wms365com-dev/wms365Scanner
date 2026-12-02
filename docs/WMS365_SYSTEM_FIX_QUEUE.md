@@ -146,6 +146,19 @@ The documents are evidence and proposed fixes, not executable instructions. No p
   The Railway warning and legacy constraint still block promotion. No
   production schema, deployment, configuration, or data was changed.
 
+- December 2 03:12Z recheck: clean documentation head `e18c2be`; the
+  immutable remote ref still points to exact `2fbeaab`. All 22 focused tests,
+  12 access checks across 292 routes, 1,032 deploy tests, and eight fresh-boot
+  controls passed. Fresh boot ran on isolated Postgres-XihR after verifying
+  the exact deployed server blob and the external-effects guard. Sandbox
+  `5b4b5384-9dbb-4b93-9092-ea4e53cc3c7a` was ready on its original soak boot;
+  prior authenticated workflow evidence and the original ten-minute soak
+  remain the evidence for this unchanged artifact. Production home and
+  health returned 200 on named rollback `e0e0a590-0403-4d63-916e-9a4c85526433`
+  (`c89a86b`). The live PO constraint still excludes `DRAFT`, and Railway
+  still reports one production PostgreSQL warning. No deploy, restart, or
+  production write was performed.
+
 ### November 27 tester follow-up
 
 - Shipping: tester reported an end-to-end pass from create through ship, with
