@@ -23483,6 +23483,8 @@
             const shipmentMethod = normalizeShipmentMethod(order.shipmentMethod || "LTL_FREIGHT");
             const isParcelShipment = shipmentMethod === "PARCEL";
             const isFreightShipment = shipmentMethodRequiresFreightProof(shipmentMethod);
+            const singleWarehouseShipment = order.warehouseShipments?.length === 1 ? order.warehouseShipments[0] : null;
+            const actualWeightUom = norm(singleWarehouseShipment?.weightUom || order.routingWeightUom || "LB") === "KG" ? "KG" : "LB";
             const packageVerifications = (order.warehouseShipments || []).map((shipment) => shipment.packageVerification || {});
             const verifiedPackageCount = packageVerifications.reduce((sum, verification) => sum + (verification.status === "VERIFIED" ? Number(verification.count) || 0 : 0), 0);
             const packageVerificationNeedsReview = packageVerifications.some((verification) => verification.status === "REVIEW_REQUIRED");
@@ -23568,6 +23570,19 @@
                             <span>Shipping Note</span>
                             <input data-portal-ship-note="${attr(order.id)}" type="text" placeholder="Optional shipped confirmation note" value="${attr(order.shippedConfirmationNote || "")}">
                         </label>
+                        ${singleWarehouseShipment && (order.status === "STAGED" || singleWarehouseShipment.totalWeight) ? `
+                            <label class="field" data-portal-freight-proof-fields="${attr(order.id)}" ${isFreightShipment ? "" : "hidden"}>
+                                <span>Actual Shipment Weight</span>
+                                <input data-portal-actual-ship-weight="${attr(order.id)}" type="number" min="0.001" max="1000000" step="0.001" inputmode="decimal" value="${attr(singleWarehouseShipment.totalWeight || "")}" ${order.status === "STAGED" ? "" : "disabled"}>
+                            </label>
+                            <label class="field" data-portal-freight-proof-fields="${attr(order.id)}" ${isFreightShipment ? "" : "hidden"}>
+                                <span>Actual Weight Unit</span>
+                                <select data-portal-actual-ship-weight-uom="${attr(order.id)}" ${order.status === "STAGED" ? "" : "disabled"}>
+                                    <option value="LB" ${actualWeightUom === "LB" ? "selected" : ""}>lb</option>
+                                    <option value="KG" ${actualWeightUom === "KG" ? "selected" : ""}>kg</option>
+                                </select>
+                            </label>
+                        ` : ""}
                         <label class="field" data-portal-freight-proof-fields="${attr(order.id)}" ${isFreightShipment ? "" : "hidden"}>
                             <span>Freight Cost</span>
                             <input data-portal-freight-cost="${attr(order.id)}" type="number" min="0" step="0.01" inputmode="decimal" value="${attr(order.outboundFreightCost || 0)}">
@@ -28224,6 +28239,16 @@
                         const carrierName = orderCard?.querySelector(`[data-portal-ship-carrier="${orderId}"]`)?.value || "";
                         const trackingNumber = orderCard?.querySelector(`[data-portal-ship-tracking="${orderId}"]`)?.value || "";
                         const shippingNote = orderCard?.querySelector(`[data-portal-ship-note="${orderId}"]`)?.value || "";
+                        const actualWeightInput = currentOrder?.status === "STAGED" && shipmentMethodRequiresFreightProof(shipmentMethod)
+                            ? orderCard?.querySelector(`[data-portal-actual-ship-weight="${orderId}"]`)
+                            : null;
+                        if (actualWeightInput && !actualWeightInput.validity.valid) {
+                            throw new Error("Enter a valid actual shipment weight.");
+                        }
+                        const actualShipmentWeight = actualWeightInput?.value || undefined;
+                        const actualShipmentWeightUom = actualShipmentWeight
+                            ? orderCard?.querySelector(`[data-portal-actual-ship-weight-uom="${orderId}"]`)?.value
+                            : undefined;
                         const outboundFreightCost = Number(orderCard?.querySelector(`[data-portal-freight-cost="${orderId}"]`)?.value || 0);
                         const outboundLabourHours = Number(orderCard?.querySelector(`[data-portal-labour-hours="${orderId}"]`)?.value || 0);
                         const outboundSpecialLabourNote = orderCard?.querySelector(`[data-portal-labour-note="${orderId}"]`)?.value || "";
@@ -28369,6 +28394,8 @@
                                 shippedCarrierName: carrierName,
                                 shippedTrackingReference: trackingNumber,
                                 shippedConfirmationNote: shippingNote,
+                                actualShipmentWeight,
+                                actualShipmentWeightUom,
                                 documents,
                                 shippedLines,
                                 outboundPallets,

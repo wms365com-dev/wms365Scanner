@@ -32353,6 +32353,25 @@ async function exportShopifyShipmentConfirmations(client, integrationRow) {
     return summary;
 }
 
+function resolveShipmentCloseoutWeight(order, shipmentMethod, confirmation) {
+    if (confirmation.actualShipmentWeight === null) return null;
+    if (!shipmentMethodRequiresFreightProof(shipmentMethod)) {
+        throw httpError(400, "Actual freight weight is only available for LTL and FTL shipments.");
+    }
+    const groups = getPortalOrderSplitFulfillmentGroups(order);
+    const shipments = Array.isArray(order.warehouseShipments) ? order.warehouseShipments : [];
+    const warehouseId = toPositiveInt(groups[0]?.location?.id);
+    const shipment = shipments[0];
+    if (groups.length !== 1 || shipments.length !== 1 || !warehouseId || !toPositiveInt(shipment?.id)
+        || toPositiveInt(shipment.warehouse?.id || shipment.fulfillmentLocationId) !== warehouseId) {
+        throw httpError(409, "Enter the actual weight on each warehouse shipment when the order has split fulfillment.");
+    }
+    const weightUom = normalizeText(order.accountName) === "ALCONA TRADING LTD" ? "KG" : confirmation.actualShipmentWeightUom;
+    const totalWeight = Number(convertPortalShipmentWeight(confirmation.actualShipmentWeight, confirmation.actualShipmentWeightUom, weightUom).toFixed(3));
+    if (totalWeight <= 0) throw httpError(400, "Actual shipment weight is below the supported precision.");
+    return { shipmentId: shipment.id, warehouseId, totalWeight, weightUom };
+}
+
 async function savePortalShippingConfirmation(client, order, rawConfirmation, appUser = null, { transitionToShipped = false } = {}) {
     const confirmation = sanitizePortalShippingConfirmationInput(rawConfirmation);
     if (confirmation.outboundLabourHours > 0 && !confirmation.outboundSpecialLabourNote) {
@@ -32361,6 +32380,10 @@ async function savePortalShippingConfirmation(client, order, rawConfirmation, ap
     const actor = appUser?.full_name || appUser?.email || "Warehouse";
     const confirmedShipDate = confirmation.confirmedShipDate || order.confirmedShipDate || normalizeDateInput(new Date());
     const shipmentMethod = confirmation.shipmentMethod || order.shipmentMethod || "LTL_FREIGHT";
+    if (!transitionToShipped && confirmation.actualShipmentWeight !== null) {
+        throw httpError(409, "Actual shipment weight can only be entered when marking a staged order shipped.");
+    }
+    const actualWeight = resolveShipmentCloseoutWeight(order, shipmentMethod, confirmation);
     const shippedCarrierName = confirmation.shippedCarrierName || order.shippedCarrierName || "";
     const shippedTrackingReference = confirmation.shippedTrackingReference || order.shippedTrackingReference || "";
     let shippedConfirmationNote = confirmation.shippedConfirmationNote || order.shippedConfirmationNote || "";
@@ -32478,6 +32501,14 @@ async function savePortalShippingConfirmation(client, order, rawConfirmation, ap
     if (shipmentLineConfirmations.length) {
         await savePortalShipmentLineConfirmations(client, order.id, shipmentLineConfirmations, actor);
     }
+    if (actualWeight) {
+        const saved = await client.query(
+            `update warehouse_shipments set total_weight=$1, weight_uom=$2, updated_at=now()
+             where id=$3 and order_id=$4 and account_name=$5 and fulfillment_location_id=$6 and status='STAGED'`,
+            [actualWeight.totalWeight, actualWeight.weightUom, actualWeight.shipmentId, order.id, order.accountName, actualWeight.warehouseId]
+        );
+        if (saved.rowCount !== 1) throw httpError(409, "The staged warehouse shipment changed before its actual weight could be saved.");
+    }
 
     const updatedOrder = await getPortalOrderById(client, order.id, order.accountName);
     if (transitionToShipped) {
@@ -32493,6 +32524,7 @@ async function savePortalShippingConfirmation(client, order, rawConfirmation, ap
             shippedCarrierName ? `Carrier ${shippedCarrierName}` : "",
             shippedTrackingReference ? `Tracking ${shippedTrackingReference}` : "",
             shipmentMethodUsesPalletTracking(updatedOrder.shipmentMethod) ? `Pallets out ${updatedOrder.outboundPallets.totalPalletsOut} | Existing ${updatedOrder.outboundPallets.existingPalletsOut} | New ${updatedOrder.outboundPallets.newPalletsUsed} | Mixed ${updatedOrder.outboundPallets.mixedPalletsBuilt}` : "",
+            actualWeight ? `Actual shipment weight ${actualWeight.totalWeight} ${actualWeight.weightUom}` : "",
             shipmentQuantityWarnings.length ? `Shipment qty warning: ${shipmentQuantityWarnings.map((warning) => `${warning.sku} ${warning.shippedQuantity}/${warning.orderedQuantity}`).join(", ")}` : "",
             shortageInvestigationResult.moves.length ? `Investigation hold moved ${shortageInvestigationResult.moves.map((move) => `${move.sku} ${move.quantity}`).join(", ")}` : "",
             shortageInvestigationResult.skipped.length ? `Investigation hold skipped ${shortageInvestigationResult.skipped.length}` : "",
@@ -44235,9 +44267,21 @@ function sanitizePortalShippingConfirmationInput(payload) {
         ?? payload?.investigate_shortage,
         false
     );
+    const weightInput = payload?.actualShipmentWeight;
+    const actualShipmentWeight = weightInput == null || (typeof weightInput === "string" && !weightInput.trim()) ? null : Number(weightInput);
+    const actualShipmentWeightUom = normalizeText(payload?.actualShipmentWeightUom || "");
+    if (actualShipmentWeight !== null && (
+        !["number", "string"].includes(typeof weightInput) || !Number.isFinite(actualShipmentWeight)
+        || actualShipmentWeight < 0.001 || actualShipmentWeight > 1000000
+        || !["KG", "LB"].includes(actualShipmentWeightUom)
+    )) {
+        throw httpError(400, "Enter a valid actual shipment weight and choose lb or kg.");
+    }
     return {
         confirmedShipDate: normalizeDateInput(payload?.confirmedShipDate || payload?.shipDate || payload?.actualShipDate),
         shipmentMethod,
+        actualShipmentWeight,
+        actualShipmentWeightUom,
         shippedCarrierName: normalizeFreeText(payload?.shippedCarrierName || payload?.carrierName || payload?.carrier),
         shippedTrackingReference: normalizeFreeText(
             payload?.shippedTrackingReference
@@ -47817,6 +47861,7 @@ module.exports = {
     mapPortalOrderPrintSummaryRows,
     recordPortalOrderPrintEvent,
     sanitizePortalShippingConfirmationInput,
+    resolveShipmentCloseoutWeight,
     sanitizePortalOutboundPalletInput,
     assertPortalOutboundPalletCounts,
     shipmentMethodUsesPalletTracking,

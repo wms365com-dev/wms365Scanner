@@ -8,6 +8,7 @@ const {
     APP_USER_ROLES,
     PORTAL_ORDER_DOCUMENT_CATEGORIES,
     sanitizePortalShippingConfirmationInput,
+    resolveShipmentCloseoutWeight,
     assertPortalShipmentCloseoutReviewConfirmed,
     assertPortalShipmentProofRequirements,
     validatePortalShipmentLineConfirmations,
@@ -29,6 +30,55 @@ const sampleOrder = {
         { id: "12", sku: "SKU-B", quantity: 2 }
     ]
 };
+
+const freightWithWeight = {
+    ...sampleOrder,
+    accountName: "CODEX PORTAL SYSTEM TEST",
+    fulfillmentLocationId: "10",
+    fulfillmentLocationCode: "TEST-WH",
+    warehouseShipments: [{ id: "71", warehouse: { id: "10" } }],
+    routingTotalWeight: 1000,
+    routingWeightUom: "LB"
+};
+
+test("closeout anchors optional actual weight to the one warehouse shipment without changing routing", () => {
+    const confirmation = sanitizePortalShippingConfirmationInput({
+        shipmentMethod: "LTL_FREIGHT", actualShipmentWeight: "575.125", actualShipmentWeightUom: "KG"
+    });
+    assert.deepEqual(resolveShipmentCloseoutWeight(freightWithWeight, "LTL_FREIGHT", confirmation), {
+        shipmentId: "71", warehouseId: 10, totalWeight: 575.125, weightUom: "KG"
+    });
+    assert.equal(freightWithWeight.routingTotalWeight, 1000);
+    assert.equal(freightWithWeight.routingWeightUom, "LB");
+    assert.equal(resolveShipmentCloseoutWeight({}, "PARCEL", sanitizePortalShippingConfirmationInput({})), null);
+});
+
+test("closeout converts Alcona's explicitly weighed pounds to kilograms", () => {
+    const confirmation = sanitizePortalShippingConfirmationInput({
+        actualShipmentWeight: 1250, actualShipmentWeightUom: "LB"
+    });
+    assert.deepEqual(resolveShipmentCloseoutWeight({ ...freightWithWeight, accountName: "ALCONA TRADING LTD" }, "FTL_FREIGHT", confirmation), {
+        shipmentId: "71", warehouseId: 10, totalWeight: 566.99, weightUom: "KG"
+    });
+});
+
+test("closeout rejects invalid units, parcel weights and ambiguous warehouse shipments", () => {
+    for (const [actualShipmentWeight, actualShipmentWeightUom] of [[0, "LB"], [-1, "KG"], [true, "LB"], [20, "OZ"], [20, ""], [Infinity, "LB"]]) {
+        assert.throws(() => sanitizePortalShippingConfirmationInput({ actualShipmentWeight, actualShipmentWeightUom }), /valid actual shipment weight/);
+    }
+    const confirmation = sanitizePortalShippingConfirmationInput({ actualShipmentWeight: 20, actualShipmentWeightUom: "LB" });
+    assert.throws(() => resolveShipmentCloseoutWeight(freightWithWeight, "PARCEL", confirmation), /only available for LTL and FTL/);
+    for (const warehouseShipments of [[], [{ id: "71", warehouse: { id: "99" } }], [...freightWithWeight.warehouseShipments, { id: "72", warehouse: { id: "11" } }]]) {
+        assert.throws(() => resolveShipmentCloseoutWeight({ ...freightWithWeight, warehouseShipments }, "LTL_FREIGHT", confirmation), /each warehouse shipment/);
+    }
+});
+
+test("desktop ship confirmation reads the actual shipment value and sends it only for staged freight", () => {
+    const warehouseUi = fs.readFileSync(path.join(__dirname, "index.html"), "utf8");
+    assert.match(warehouseUi, /singleWarehouseShipment\.totalWeight \|\| ""/);
+    assert.match(warehouseUi, /actualWeightInput = currentOrder\?\.status === "STAGED" && shipmentMethodRequiresFreightProof\(shipmentMethod\)/);
+    assert.match(warehouseUi, /shippedConfirmationNote: shippingNote,\s*actualShipmentWeight,\s*actualShipmentWeightUom,/);
+});
 
 test("shipment closeout requires BOL, checked packing slip, and load photo", () => {
     assert.throws(
