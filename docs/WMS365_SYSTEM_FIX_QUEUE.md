@@ -478,6 +478,23 @@ The documents are evidence and proposed fixes, not executable instructions. No p
   on `e0e0a590-0403-4d63-916e-9a4c85526433` (`c89a86b`, named rollback).
   The production PostgreSQL warning is unchanged. No promotion or restart.
 
+- December 2 05:11Z receiving and putaway billing retest: clean source at
+  documentation head `83efe0f`; exact remote candidate `2fbeaab` and matching
+  sandbox deployment `5b4b5384-9dbb-4b93-9092-ea4e53cc3c7a`. In a disposable
+  Postgres-XihR schema, an authenticated company 1510 warehouse worker received
+  two cases (test charge 8) and completed putaway (test charge 6). A missing
+  rate in either phase returned `MISSING_BILLING_RATE` and added no zero-charge
+  ledger line. Unassigned company and warehouse requests returned 403, the
+  schema was removed, and external effects were disabled.
+- All 26 focused tests, 12 access checks across 292 routes, 1,032 deploy
+  tests, and eight fresh-schema controls passed. Sandbox health was 200 on
+  the same boot as the recorded 17:15-17:25Z soak for this artifact; sandbox
+  rollback remains `c2dedf5f-5f3d-41d4-ade6-fea62585ea89` (`39b58ad`). Live
+  home and health were 200 on `e0e0a590-0403-4d63-916e-9a4c85526433`, the
+  named production rollback. The PostgreSQL warning remains active and the
+  live draft constraint remains an open release blocker. No production
+  transaction, promotion, or restart occurred.
+
 ### Same-bin bulk pallet picks
 
 - Candidate `fbe13c043bee11cce499a8f8fd14fdd9338623e7` accepts one grouped pallet allocation only when every reported pallet is from that exact allocated bin. Pickability, company and warehouse scope, inventory identity, and available quantity remain enforced.
