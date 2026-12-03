@@ -831,6 +831,24 @@ This board is the release order. Only one focused repair is promoted at a time; 
 - Soak evidence: eleven uninterrupted read-only probes from `2026-11-23T15:26:57Z` through `15:36:58Z` returned HTTP `200`, retained application/schema readiness, and recorded `3-10 ms` database probes. Railway independently recorded all eleven at HTTP `200` with `5-12 ms` proxy duration and no upstream error. The sandbox retained one running app replica and one running database replica, zero warnings, criticals, recent failures, or pending work; `42` bounded runtime entries and `21` proxy entries contained no warning, restart, connection-pool issue, migration delay, worker conflict, upstream error, or HTTP `5xx`.
 - Independent re-verification and production promotion 2026-11-24: the production PostgreSQL service was already on successful deployment `370c8a60-c95b-4e06-a7e3-c5733ddcae9a` with `LOG_TO_STDOUT` and `TINI_SUBREAPER` configured; bounded runtime logs showed successful WAL archiving and ordinary checkpoints with no warning-severity entry or failed archive. Exact immutable commit `ecdaa70394ab49402f7ca2c267178733883e50c8` was re-pinned to sandbox and deployed as `78a17a46-ac2b-462b-bf70-f4033fe0a5cc`. The Railway build reran the mandatory deploy gate successfully. Eleven health probes from `2026-11-24T11:38:06Z` through `11:48:08Z` returned HTTP `200`; application, database, schema, desktop, and mobile readiness remained true, runtime probes were `3.0-11.6 ms`, proxy durations were `4-34 ms`, and there was no upstream error, restart, connection-pool issue, migration delay, worker conflict, warning, or HTTP `5xx`. Prior sandbox workflow evidence remains valid for this unchanged exact commit: designated test company `CODEX PORTAL SYSTEM TEST`, owner account ID `1510`, positive mapped-kit expansion, ambiguity-negative rejection, cross-company and cross-warehouse denial, authenticated role scope, and rollback cleanup all passed. Named production rollback is deployment `d1e96bc0-1c30-4d22-958c-a15ae8b4f870` at commit `6720375b671fdc9185911c0ca8fe0d504c71da2a`. The exact sandbox-proven commit was promoted as production deployment `3b319559-63d5-4c51-b244-7b1ba277823b`; Railway reports `SUCCESS` and the immutable branch/SHA match. Immediate read-only production health returned HTTP `200` with application, database, schema, desktop, and mobile readiness and a `10 ms` database probe. No production customer transaction, integration write, email, label purchase, inventory change, billing event, or customer-data mutation was used for release verification.
 
+- December 3 07:42Z independent retest (Codex): reviewed commit
+  `cbb96c026b239241bcf8cea297cef71eafd8237c` on sandbox deployment
+  `f3d3afd2-b0e0-4cbb-ba30-9f982fcaff9d` imported one synthetic blank-SKU
+  order as a draft with the mapped SKU and quantity. A mapping on a separate
+  connection was rejected. Replaying the accepted order skipped it without
+  a duplicate, release, or stock change. The warehouse worker could read
+  the draft; unassigned company and warehouse workers received HTTP 403.
+  Only company 1510 in an isolated Postgres-XihR scratch schema was used;
+  the schema was removed and no live integration or customer data was used.
+- All 50 focused tests, the access-control audit, 10 deploy preflight and
+  1,039 suite tests, and the fresh-schema and upgrade checks passed. The
+  sandbox remained on the original 10-minute soak boot and named sandbox
+  rollback `4d806717-550d-42ec-a897-fe8afed963c8`. Production home and
+  health stayed HTTP 200 on `e0e0a590-0403-4d63-916e-9a4c85526433`.
+  The PostgreSQL warning and legacy PO draft constraint still block
+  promotion. No deployment or restart. This test does not validate live
+  store mappings or authorize changing them.
+
 ### November 22 sales-order allocation preview parity repair
 
 - Priority: `high`.
