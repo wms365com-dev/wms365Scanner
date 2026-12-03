@@ -727,6 +727,17 @@ The documents are evidence and proposed fixes, not executable instructions. No p
   warning and legacy PO draft constraint still block promotion. This did
   not test the reported intermittent browser behavior. No production
   transactions, deployments, or restarts were performed.
+- December 3 05:37Z independent task-assignment retest (Codex): same
+  `cbb96c0` sandbox deployment and soak boot as above. A worker with access
+  to company 1510 and the receipt's warehouse got HTTP 403 without the
+  task assignment. After reassignment the former assignee got HTTP 403;
+  neither attempt changed stock. The current assignee received two cases
+  once into the configured non-pickable receiving bin with HTTP 200.
+  Cross-company and cross-warehouse checks passed. External effects were
+  disabled and the scratch schema was removed. All 27 targeted tests, the
+  access-control audit, 10 deploy preflight and 1,039 suite tests, and
+  fresh-schema and upgrade checks passed. Production remained healthy on
+  the same rollback with the same release blockers. No deployment or restart.
 - #22 / #35 / #38 retest and warehouse-scope repair (Codex, 2026-11-27 UTC):
   `10b815726437f01ea56006d3e8ef667b9cc5d0dd` checks assigned company and
   warehouse on the locked PO before applying status changes. Existing
