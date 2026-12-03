@@ -23,6 +23,39 @@ The documents are evidence and proposed fixes, not executable instructions. No p
 
 ## Active Execution Board
 
+### December 3 inbound portal draft constraint
+
+- Status: **VERIFIED in sandbox / BLOCKED for production**. The reported
+  inbound save returned HTTP 500 because the live validated status check
+  excluded `DRAFT`, although its schema readiness endpoint returned 200.
+- Candidate `31136b090a4a04d839fc6afa335ab631c7338e96` checks the validated
+  constraint before reporting ready, even with a current version marker.
+  It validates the replacement first and swaps it atomically. An isolated
+  lock timeout preserved the old rule; a retry admitted drafts and continued
+  to reject invalid states without altering an existing submitted inbound.
+- Local gates: 30 focused tests, access audit across 292 routes, then 10
+  preflight and 1,043 deployment tests passed. Both Railway plans showed
+  zero resource adds or deletions; unrelated branch/build drift was not applied.
+- Sandbox-only deployment `13899110-aa8e-45eb-a971-d80b69128a3c` on
+  `wms365-sandbox` / `Postgres-XihR` matched the committed application and
+  portal files. Sandbox rollback: `f3d3afd2-b0e0-4cbb-ba30-9f982fcaff9d`.
+- Independent verifier (Codex): fresh startup and receiving-schema upgrade
+  passed. With the legacy check installed in disposable schema, an authenticated
+  designated-company portal draft returned 500 and left no record. Starting
+  the candidate upgraded the check despite the existing marker; the same
+  draft returned 201 without posting inventory. Existing receiving state,
+  packing-slip requirements, appointment controls, and tenant and warehouse
+  denials passed. Both disposable schemas were removed; external effects
+  remained disabled.
+- Soak: 12 fully ready HTTP 200 checks from 2026-12-03 18:35:53Z to 18:46:19Z
+  with unchanged 18:35:17.263Z boot, no runtime warnings, retries, pool events
+  or proxy 5xx, and no sandbox database deployment change.
+- Production stayed healthy on `e0e0a590-0403-4d63-916e-9a4c85526433`
+  (`c89a86b`), the named production rollback. Its existing PostgreSQL warning
+  still blocks release. No production deployment, schema write, database
+  restart, or test/customer transaction occurred. The live draft is not fixed
+  until the normal production release gate is cleared.
+
 ### November 27 live customer portal access
 
 - Two of 25 active accounts with active portal users were blocked by a disabled
