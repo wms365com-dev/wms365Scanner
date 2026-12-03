@@ -153,11 +153,20 @@ test("inbound status checks assigned company and warehouse on the locked PO befo
 test("rolling upgrade adds receiving defaults before an existing schema is ready", async () => {
     const binFields = new Set(["default_receiving_bin", "default_pickable_bin"]);
     const installed = new Set();
+    const statuses = ["DRAFT", "SUBMITTED", "ARRIVED", "RECEIVED", "RECEIVED_PENDING_PUTAWAY",
+        "PARTIALLY_PUTAWAY", "PUTAWAY_COMPLETE", "CANCELLED"];
     const db = {
         async query(sql, params) {
             if (sql.startsWith("select to_regclass")) return { rows: [{ ready: true }] };
             if (sql.includes("join pg_attribute")) return { rows: [{ name: "company_fulfillment_locations", column_name: "id" }] };
             if (sql.includes("from wms365_schema_versions")) return { rows: [{ current: false }] };
+            if (sql.includes("from pg_constraint")) {
+                return { rows: [{
+                    conname: "portal_inbounds_status_check",
+                    convalidated: true,
+                    definition: `(status = ANY (ARRAY[${statuses.map((status) => `'${status}'::text`).join(", ")}]))`
+                }] };
+            }
             if (sql.startsWith("with required_tables")) {
                 if (!params[0].includes("company_fulfillment_locations")) {
                     return { rows: [{ tables_ready: true, columns_ready: true }] };

@@ -12,6 +12,14 @@ const {
     recordDatabaseSchemaVersion
 } = require("./server");
 
+const inboundStatuses = ["DRAFT", "SUBMITTED", "ARRIVED", "RECEIVED", "RECEIVED_PENDING_PUTAWAY",
+    "PARTIALLY_PUTAWAY", "PUTAWAY_COMPLETE", "CANCELLED"];
+const currentInboundStatus = { rows: [{
+    conname: "portal_inbounds_status_check",
+    convalidated: true,
+    definition: `(status = ANY (ARRAY[${inboundStatuses.map((status) => `'${status}'::text`).join(", ")}]))`
+}] };
+
 function fakePool(responses) {
     const calls = [];
     return {
@@ -29,10 +37,12 @@ function fakePool(responses) {
 test("current schema marker skips the legacy contract without business-table DDL", async () => {
     const pool = fakePool([
         { rows: [{ ready: true }] },
-        { rows: [{ current: true }] }
+        { rows: [{ current: true }] },
+        currentInboundStatus
     ]);
     assert.equal(await databaseSchemaContractIsCurrent(pool), true);
-    assert.equal(pool.calls.length, 2);
+    assert.equal(pool.calls.length, 3);
+    assert.match(pool.calls[2].sql, /from pg_constraint/);
     assert.equal(pool.calls.some((call) => /alter table/i.test(call.sql)), false);
     assert.deepEqual(pool.calls[1].params, [DATABASE_SCHEMA_VERSION]);
 });
@@ -40,7 +50,8 @@ test("current schema marker skips the legacy contract without business-table DDL
 test("legacy current schema is detected read-only before the marker is created", async () => {
     const pool = fakePool([
         { rows: [{ ready: false }] },
-        { rows: [{ tables_ready: true, columns_ready: true }] }
+        { rows: [{ tables_ready: true, columns_ready: true }] },
+        currentInboundStatus
     ]);
     assert.equal(await databaseSchemaContractIsCurrent(pool), true);
     assert.equal(DATABASE_SCHEMA_REQUIRED_TABLES.length >= 25, true);
@@ -87,14 +98,14 @@ test("rolling startup applies only missing objects and is read-only on repeat", 
         ...["item_kit_components", "idx_item_kit_components_parent", "idx_item_kit_components_component"].map((name) => ({ name }))
     ];
     const pool = fakePool([ready, ready, { rows: [...installed, { name: "portal_inbounds", column_name: "id" }] },
-        { rows: [] }, trackingReady, trackingReady]);
+        { rows: [] }, currentInboundStatus, trackingReady, trackingReady]);
     assert.equal(await applyPendingAdditiveMigrations(pool), true);
-    assert.equal(pool.calls.length, 6);
+    assert.equal(pool.calls.length, 7);
     assert.match(pool.calls[3].sql, /^alter table portal_inbounds add column if not exists receiving_draft jsonb$/i);
     const current = fakePool([ready, ready, { rows: [...installed, { name: "portal_inbounds", column_name: "receiving_draft" }] },
-        trackingReady, trackingReady]);
+        currentInboundStatus, trackingReady, trackingReady]);
     assert.equal(await applyPendingAdditiveMigrations(current), true);
-    assert.equal(current.calls.length, 5);
+    assert.equal(current.calls.length, 6);
     assert.ok(current.calls.every((call) => /^\s*(?:select|with required_tables)\b/i.test(call.sql)));
 });
 

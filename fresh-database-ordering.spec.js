@@ -75,3 +75,73 @@ test("a legacy readiness marker cannot hide missing tracking relations", async (
     assert.equal(queries[1].args[0], DATABASE_SCHEMA_VERSION);
     assert.ok(queries[2].args[0].includes("shopify_tracking_packages"));
 });
+
+const inboundConstraint = "portal_inbounds_status_check";
+const pendingInboundConstraint = "portal_inbounds_status_draft_v1_check";
+const inboundStatuses = ["DRAFT", "SUBMITTED", "ARRIVED", "RECEIVED", "RECEIVED_PENDING_PUTAWAY",
+    "PARTIALLY_PUTAWAY", "PUTAWAY_COMPLETE", "CANCELLED"];
+const inboundExpression = (statuses) => `(status = ANY (ARRAY[${statuses.map((status) => `'${status}'::text`).join(", ")}]))`;
+const inboundRule = (conname, statuses = inboundStatuses, convalidated = true) => ({
+    conname, convalidated, definition: inboundExpression(statuses)
+});
+
+test("inbound readiness requires the validated status rule even with a current marker", async () => {
+    const { databaseSchemaContractIsCurrent } = require("./server");
+    const verify = (rule, marker) => databaseSchemaContractIsCurrent({
+        async query(sql) {
+            if (sql.includes("from pg_constraint")) return { rows: rule ? [rule] : [] };
+            if (sql.includes("where version")) return { rows: [{ current: marker }] };
+            if (sql.includes("required_tables")) return { rows: [{ tables_ready: true, columns_ready: true }] };
+            assert.match(sql, /to_regclass\('wms365_schema_versions'\)/);
+            return { rows: [{ ready: true }] };
+        }
+    });
+    assert.equal(await verify(inboundRule(inboundConstraint, inboundStatuses.slice(1)), true), false);
+    assert.equal(await verify(inboundRule(inboundConstraint, inboundStatuses, false), true), false);
+    assert.equal(await verify(inboundRule(inboundConstraint, [...inboundStatuses, "INVALID"]), true), false);
+    assert.equal(await verify(null, false), false);
+    assert.equal(await verify(inboundRule(inboundConstraint), true), true);
+    assert.equal(await verify(inboundRule(inboundConstraint), false), true);
+});
+
+test("the inbound upgrade validates separately and replaces the legacy rule atomically", async () => {
+    const { ensurePortalInboundStatusConstraint } = require("./server");
+    const calls = [];
+    const db = {
+        async query(sql) {
+            calls.push(sql);
+            return { rows: [inboundRule(inboundConstraint, inboundStatuses.slice(1))] };
+        }
+    };
+    assert.equal(await ensurePortalInboundStatusConstraint(db), true);
+    assert.equal(calls.length, 4);
+    assert.match(calls[1], /add constraint portal_inbounds_status_draft_v1_check check \(status = ANY .*\) not valid/);
+    assert.match(calls[2], /validate constraint portal_inbounds_status_draft_v1_check/);
+    assert.match(calls[3], /drop constraint if exists portal_inbounds_status_check;\s*alter table portal_inbounds rename constraint portal_inbounds_status_draft_v1_check to portal_inbounds_status_check/);
+});
+
+test("the inbound upgrade resumes an interrupted swap without redoing validation", async () => {
+    const { ensurePortalInboundStatusConstraint } = require("./server");
+    const calls = [];
+    const db = {
+        async query(sql) {
+            calls.push(sql);
+            return { rows: [inboundRule(inboundConstraint, inboundStatuses.slice(1)), inboundRule(pendingInboundConstraint)] };
+        }
+    };
+    assert.equal(await ensurePortalInboundStatusConstraint(db), true);
+    assert.equal(calls.length, 2);
+    assert.match(calls[1], /rename constraint/);
+});
+
+test("the inbound upgrade is a no-op when current and refuses an unexpected pending rule", async () => {
+    const { ensurePortalInboundStatusConstraint } = require("./server");
+    const verify = (rule) => ensurePortalInboundStatusConstraint({
+        async query(sql) {
+            assert.match(sql, /from pg_constraint/);
+            return { rows: [rule] };
+        }
+    });
+    assert.equal(await verify(inboundRule(inboundConstraint)), false);
+    await assert.rejects(verify(inboundRule(pendingInboundConstraint, ["DRAFT"])), /Unexpected pending inbound status/);
+});

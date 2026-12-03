@@ -401,7 +401,13 @@ const DATABASE_HEALTH_TIMEOUT_MS = Math.max(1000, Number.parseInt(readEnv("DATAB
 const DATABASE_HEALTH_WATCHDOG_INTERVAL_MS = Math.max(10000, Number.parseInt(readEnv("DATABASE_HEALTH_WATCHDOG_INTERVAL_MS", "30000") || "30000", 10) || 30000);
 const DATABASE_HEALTH_WATCHDOG_FAILURE_LIMIT = Math.max(2, Number.parseInt(readEnv("DATABASE_HEALTH_WATCHDOG_FAILURE_LIMIT", "3") || "3", 10) || 3);
 const DATABASE_INITIALIZATION_LOCK_KEY = "wms365:database-initialization:v1";
-const DATABASE_SCHEMA_VERSION = "2026-11-27-shopify-tracking-v1";
+const DATABASE_SCHEMA_VERSION = "2026-12-03-portal-inbound-status-v1";
+const PORTAL_INBOUND_STATUS_VALUES = ["DRAFT", "SUBMITTED", "ARRIVED", "RECEIVED",
+    "RECEIVED_PENDING_PUTAWAY", "PARTIALLY_PUTAWAY", "PUTAWAY_COMPLETE", "CANCELLED"];
+const PORTAL_INBOUND_STATUS_CHECK = "portal_inbounds_status_check";
+const PORTAL_INBOUND_STATUS_PENDING_CHECK = "portal_inbounds_status_draft_v1_check";
+const PORTAL_INBOUND_STATUS_EXPRESSION = `status = ANY (ARRAY[${PORTAL_INBOUND_STATUS_VALUES.map((status) => `'${status}'::text`).join(", ")}])`;
+const PORTAL_INBOUND_STATUS_DEFINITION = `(${PORTAL_INBOUND_STATUS_EXPRESSION})`;
 const SHOPIFY_TRACKING_SCHEMA_DEPENDENCIES = Object.freeze([
     "portal_orders", "store_integrations", "fulfillment_locations", "warehouse_shipments",
     "shipment_trackers", "shipment_tracking_events"
@@ -9050,12 +9056,53 @@ async function databaseSchemaContractIsCurrent(databasePool = pool) {
                 "select exists(select 1 from wms365_schema_versions where version = $1) as current",
                 [DATABASE_SCHEMA_VERSION]
             );
-            if (markerResult.rows[0]?.current === true) return true;
+            if (markerResult.rows[0]?.current === true) return portalInboundStatusContractIsCurrent(databasePool);
         } catch (error) {
             if (error?.code !== "42P01") throw error;
         }
     }
-    return databaseSchemaHasRequiredObjects(databasePool, DATABASE_SCHEMA_REQUIRED_TABLES, DATABASE_SCHEMA_REQUIRED_COLUMNS);
+    return (await databaseSchemaHasRequiredObjects(databasePool, DATABASE_SCHEMA_REQUIRED_TABLES, DATABASE_SCHEMA_REQUIRED_COLUMNS))
+        && portalInboundStatusContractIsCurrent(databasePool);
+}
+
+async function getPortalInboundStatusConstraints(databaseClient) {
+    const { rows } = await databaseClient.query(
+        `select conname, convalidated, pg_get_expr(conbin, conrelid) as definition
+         from pg_constraint
+         where conrelid = to_regclass(format('%I.%I', current_schema(), 'portal_inbounds'))
+           and contype = 'c' and conname = any($1::text[])`,
+        [[PORTAL_INBOUND_STATUS_CHECK, PORTAL_INBOUND_STATUS_PENDING_CHECK]]
+    );
+    return new Map(rows.map((row) => [row.conname, row]));
+}
+
+function hasCurrentPortalInboundStatusConstraint(constraints) {
+    const current = constraints.get(PORTAL_INBOUND_STATUS_CHECK);
+    return current?.convalidated === true && current.definition === PORTAL_INBOUND_STATUS_DEFINITION;
+}
+
+async function portalInboundStatusContractIsCurrent(databaseClient) {
+    return hasCurrentPortalInboundStatusConstraint(await getPortalInboundStatusConstraints(databaseClient));
+}
+
+async function ensurePortalInboundStatusConstraint(databaseClient) {
+    const constraints = await getPortalInboundStatusConstraints(databaseClient);
+    if (hasCurrentPortalInboundStatusConstraint(constraints)) return false;
+    const pending = constraints.get(PORTAL_INBOUND_STATUS_PENDING_CHECK);
+    if (pending && pending.definition !== PORTAL_INBOUND_STATUS_DEFINITION) {
+        throw new Error("Unexpected pending inbound status constraint definition.");
+    }
+    if (!pending) {
+        await databaseClient.query(`alter table portal_inbounds
+            add constraint ${PORTAL_INBOUND_STATUS_PENDING_CHECK} check (${PORTAL_INBOUND_STATUS_EXPRESSION}) not valid`);
+    }
+    if (!pending?.convalidated) {
+        await databaseClient.query(`alter table portal_inbounds validate constraint ${PORTAL_INBOUND_STATUS_PENDING_CHECK}`);
+    }
+    // PostgreSQL executes both statements in one implicit transaction; a failed swap leaves the old rule in place.
+    await databaseClient.query(`alter table portal_inbounds drop constraint if exists ${PORTAL_INBOUND_STATUS_CHECK};
+        alter table portal_inbounds rename constraint ${PORTAL_INBOUND_STATUS_PENDING_CHECK} to ${PORTAL_INBOUND_STATUS_CHECK}`);
+    return true;
 }
 
 async function databaseSchemaHasRequiredObjects(databasePool, tables, columns = []) {
@@ -9158,6 +9205,7 @@ async function applyPendingAdditiveMigrations(databasePool = pool) {
     if (!existing.has("idx_item_kit_components_component")) {
         await databasePool.query("create index if not exists idx_item_kit_components_component on item_kit_components (account_name, component_sku)");
     }
+    if (existing.has("portal_inbounds")) await ensurePortalInboundStatusConstraint(databasePool);
     await ensureShopifyTrackingSchema(databasePool);
     return true;
 }
@@ -10503,11 +10551,9 @@ async function initializeDatabase() {
             notes text not null default '',
             created_at timestamptz not null default now(),
             updated_at timestamptz not null default now(),
-            constraint portal_inbounds_status_check check (status in ('DRAFT', 'SUBMITTED', 'ARRIVED', 'RECEIVED', 'CANCELLED'))
+            constraint ${PORTAL_INBOUND_STATUS_CHECK} check (${PORTAL_INBOUND_STATUS_EXPRESSION})
         );
     `);
-    await pool.query("alter table portal_inbounds drop constraint if exists portal_inbounds_status_check");
-    await pool.query("alter table portal_inbounds add constraint portal_inbounds_status_check check (status in ('DRAFT', 'SUBMITTED', 'ARRIVED', 'RECEIVED', 'RECEIVED_PENDING_PUTAWAY', 'PARTIALLY_PUTAWAY', 'PUTAWAY_COMPLETE', 'CANCELLED'))");
     await pool.query("alter table portal_inbounds add column if not exists submitted_at timestamptz");
     await pool.query("alter table portal_inbounds add column if not exists cancelled_at timestamptz");
     await pool.query("alter table portal_inbounds add column if not exists correction_reason text not null default ''");
@@ -47657,6 +47703,7 @@ module.exports = {
     databaseSchemaContractIsCurrent,
     recordDatabaseSchemaVersion,
     applyPendingAdditiveMigrations,
+    ensurePortalInboundStatusConstraint,
     ensureShopifyTrackingSchema,
     getHealteaMonthEndPeriod,
     buildHealteaMonthEndActivity,

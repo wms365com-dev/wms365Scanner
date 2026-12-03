@@ -7,7 +7,7 @@ const portalSource = fs.readFileSync(path.join(__dirname, "portal.html"), "utf8"
 const warehouseSource = fs.readFileSync(path.join(__dirname, "index.html"), "utf8");
 
 test("inbound schema and status normalization include draft", () => {
-    assert.match(serverSource, /portal_inbounds_status_check check \(status in \('DRAFT', 'SUBMITTED'/);
+    assert.match(serverSource, /constraint \$\{PORTAL_INBOUND_STATUS_CHECK\} check \(\$\{PORTAL_INBOUND_STATUS_EXPRESSION\}\)/);
     assert.match(serverSource, /\["DRAFT", "SUBMITTED", "ARRIVED", "RECEIVED"/);
     assert.match(serverSource, /alter table company_fulfillment_locations add column if not exists customer_portal_visible boolean not null default true/);
 });
