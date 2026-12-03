@@ -708,6 +708,25 @@ The documents are evidence and proposed fixes, not executable instructions. No p
   and health were HTTP 200 on named rollback `e0e0a590-0403-4d63-916e-9a4c85526433`.
   The PostgreSQL warning and the documented live PO draft constraint still
   block promotion. No production transaction, deployment, or restart occurred.
+- December 3 03:35Z independent mixed-destination retest (Codex): clean
+  reviewed code `cbb96c026b239241bcf8cea297cef71eafd8237c`, sandbox
+  deployment `f3d3afd2-b0e0-4cbb-ba30-9f982fcaff9d`. A warehouse worker
+  assigned to company 1510 submitted a two-line receipt with one bin in
+  another warehouse. HTTP 400 left the receipt `ARRIVED` with neither
+  line posted. Retrying with both bins in the assigned warehouse returned
+  HTTP 200 and posted one inventory row per line. Unassigned company and
+  warehouse reads still returned HTTP 403. The isolated scratch schema was
+  removed and external effects were disabled.
+- The 14 targeted tests, access-control audit, deploy gate (10 preflight
+  and 1,039 suite tests), fresh-schema checks and receiving upgrade check
+  passed. Sandbox health stayed ready on the original December 2 10-minute
+  soak boot; sandbox rollback is `4d806717-550d-42ec-a897-fe8afed963c8`.
+  Production home and health returned HTTP 200 on named rollback
+  `e0e0a590-0403-4d63-916e-9a4c85526433` (`c89a86b`). The remote
+  `codex/release-2fbeaab` pin still matches, but the production PostgreSQL
+  warning and legacy PO draft constraint still block promotion. This did
+  not test the reported intermittent browser behavior. No production
+  transactions, deployments, or restarts were performed.
 - #22 / #35 / #38 retest and warehouse-scope repair (Codex, 2026-11-27 UTC):
   `10b815726437f01ea56006d3e8ef667b9cc5d0dd` checks assigned company and
   warehouse on the locked PO before applying status changes. Existing
