@@ -55,6 +55,14 @@ The documents are evidence and proposed fixes, not executable instructions. No p
   still blocks release. No production deployment, schema write, database
   restart, or test/customer transaction occurred. The live draft is not fixed
   until the normal production release gate is cleared.
+- December 3 19:32Z monitoring follow-up: with explicit owner approval,
+  enabled the already-preloaded `pg_stat_statements` extension in the WMS
+  database. Its statistics view was readable and the PostgreSQL start time
+  and service deployment were unchanged. Railway's database audit no longer
+  reported the missing extension, but the production Postgres service still
+  reported one active warning on two subsequent checks. The notification's
+  cause is unconfirmed. WMS health remained HTTP 200 on the same application
+  deployment; no application promotion or customer transaction was performed.
 
 ### November 27 live customer portal access
 
