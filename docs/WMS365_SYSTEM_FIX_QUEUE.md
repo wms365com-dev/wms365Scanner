@@ -593,6 +593,21 @@ The documents are evidence and proposed fixes, not executable instructions. No p
   and health remained HTTP 200 on `e0e0a590-0403-4d63-916e-9a4c85526433`
   (named production rollback for this candidate); unresolved PostgreSQL
   warning remains a release blocker. No production promotion or restart.
+- December 3 08:38Z independent direct-putaway billing retest (Codex):
+  `cbb96c026b239241bcf8cea297cef71eafd8237c` on sandbox deployment
+  `f3d3afd2-b0e0-4cbb-ba30-9f982fcaff9d`. A scoped warehouse worker
+  put away two of five expected cases directly. It posted one USD 8 receipt
+  charge and one USD 6 putaway charge, both open and uninvoiced. Staging
+  the same received quantity posted only the receipt charge. Unassigned
+  access and repeat completion were denied without posting charges. The
+  company 1510 scratch schema was removed; no live or external effects.
+- All 22 targeted tests, the access-control audit, 10 deploy preflight and
+  1,039 suite tests, fresh-schema controls and receiving upgrade passed.
+  Sandbox retained its original 10-minute soak boot; sandbox rollback
+  remains `4d806717-550d-42ec-a897-fe8afed963c8`. Production home and
+  health returned HTTP 200 on `e0e0a590-0403-4d63-916e-9a4c85526433`.
+  The PostgreSQL warning and legacy PO draft constraint still block
+  promotion. No deployment, restart, or invoicing was attempted.
 +- Current-build inbound billing retest, 2026-11-27 UTC (Codex): exact
   `10b815726437f01ea56006d3e8ef667b9cc5d0dd` on sandbox deployment
   `0ed7216b-927f-4e56-829c-9fff6a10e847`. The designated-company warehouse
