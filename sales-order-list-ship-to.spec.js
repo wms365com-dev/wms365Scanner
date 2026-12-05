@@ -43,6 +43,56 @@ const sanitizePortalOrderRecord = Function(
      return sanitizePortalOrderRecord;`
 )();
 
+const renderOrderList = Function("order", "shippedOnly", `
+    "use strict";
+    const ui = { portalOrdersList: {} };
+    const isShippedOrdersSection = () => shippedOnly;
+    const getFilteredPortalOrders = () => [order];
+    const sortPortalOrdersForView = (orders) => orders;
+    const renderPortalOrderSummary = () => {};
+    const updateDesktopFactboxContext = () => {};
+    const formatSalesOrderListShipTo = () => ({ primary: "Receiver", secondary: "Ontario" });
+    const renderSalesOrderRelationship = () => "";
+    const renderShippedOrderSortHeader = (label) => "<th>" + label + "</th>";
+    const isShipmentEmailFailure = () => false;
+    const portalOrderIsRush = () => false;
+    const formatPortalOrderProcessingLabel = () => "";
+    const formatPortalOrderReadyLabel = () => "Ready";
+    const portalOrderIsFullyAllocated = () => false;
+    const portalOrderStatusTone = () => "info";
+    const formatTrackedQuantity = String;
+    const esc = String, attr = String, num = String;
+    ${extractFunction(warehouse, "dashboardDateKey")}
+    ${extractFunction(warehouse, "renderPortalOrdersList")}
+    renderPortalOrdersList();
+    return ui.portalOrdersList.innerHTML;
+`);
+
+test("Sales Orders shows the stored order date separately from the requested ship date", () => {
+    const order = sanitizePortalOrderRecord({
+        id: 2314, orderCode: "ORD-002314", accountName: "TEST COMPANY", status: "RELEASED",
+        created_at: new Date(2026, 11, 2, 10).toISOString(),
+        requestedShipDate: "2026-12-07"
+    });
+    const html = renderOrderList(order, false);
+    assert.match(html, /<th>Order Date<\/th>\s*<th>Requested Ship Date<\/th>/);
+    assert.match(html, /<td>2026-12-02<\/td>\s*<td>2026-12-07<\/td>/);
+    assert.equal(html.match(/<th(?:\s|>)/g).length, html.match(/<td(?:\s|>)/g).length);
+});
+
+test("Sales Orders does not invent a date and Shipped Orders keeps its existing columns", () => {
+    const order = sanitizePortalOrderRecord({
+        id: 2314, orderCode: "ORD-002314", accountName: "TEST COMPANY", status: "RELEASED",
+        requestedShipDate: "2026-12-07"
+    });
+    assert.equal(order.createdAt, null);
+    assert.match(renderOrderList(order, false), /<td>Not set<\/td>\s*<td>2026-12-07<\/td>/);
+    const shipped = renderOrderList({ ...order, status: "SHIPPED", createdAt: "2026-12-02" }, true);
+    assert.doesNotMatch(shipped, /<th>Order Date<\/th>|<td>2026-12-02<\/td>/);
+    assert.match(shipped, /<th>Requested Ship Date<\/th>/);
+    assert.equal(shipped.match(/<th(?:\s|>)/g).length, shipped.match(/<td(?:\s|>)/g).length);
+});
+
 test("sales-order list displays a compact permission-scoped ship-to destination", () => {
     assert.match(warehouse, /function formatSalesOrderListShipTo\(order\)/);
     assert.match(warehouse, /<th>Ship To<\/th>/);

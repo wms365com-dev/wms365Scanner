@@ -26792,6 +26792,7 @@
                         <td>${esc(order.accountName || "")}</td>
                         <td>${esc(order.poNumber || "None")}</td>
                         <td><strong>${esc(shipTo.primary)}</strong><span class="meta" style="display:block;">${esc(shipTo.secondary)}</span></td>
+                        ${shippedOnly ? "" : `<td>${esc(dashboardDateKey(order.createdAt) || "Not set")}</td>`}
                         <td>${esc(order.requestedShipDate || "Not set")}</td>
                         <td>${esc(readyText)}</td>
                         <td>${esc(dashboardDateKey(order.shippedAt) || "-")}</td>
@@ -26824,6 +26825,7 @@
                                 ${shippedOnly ? renderShippedOrderSortHeader("Customer", "accountName") : "<th>Customer</th>"}
                                 ${shippedOnly ? renderShippedOrderSortHeader("External Document No.", "poNumber") : "<th>External Document No.</th>"}
                                 ${shippedOnly ? renderShippedOrderSortHeader("Ship To", "shipTo") : "<th>Ship To</th>"}
+                                ${shippedOnly ? "" : "<th>Order Date</th>"}
                                 ${shippedOnly ? renderShippedOrderSortHeader("Requested Ship Date", "requestedShipDate") : "<th>Requested Ship Date</th>"}
                                 <th>Expected Ready</th>
                                 ${shippedOnly ? renderShippedOrderSortHeader("Shipped Date", "shippedAt") : "<th>Shipped Date</th>"}
@@ -33762,7 +33764,7 @@
                 processingTiming: item.processingTiming || item.processing_timing || null,
                 holidayClosures: Array.isArray(item.holidayClosures || item.holiday_closures) ? (item.holidayClosures || item.holiday_closures) : [],
                 fulfillmentGroups: Array.isArray(item.fulfillmentGroups || item.fulfillment_groups) ? (item.fulfillmentGroups || item.fulfillment_groups).map(sanitizePortalOrderFulfillmentGroup).filter(Boolean) : [],
-                createdAt: typeof item.createdAt === "string" ? item.createdAt : (typeof item.created_at === "string" ? item.created_at : new Date().toISOString()),
+                createdAt: typeof item.createdAt === "string" ? item.createdAt : (typeof item.created_at === "string" ? item.created_at : null),
                 updatedAt: typeof item.updatedAt === "string" ? item.updatedAt : (typeof item.updated_at === "string" ? item.updated_at : new Date().toISOString()),
                 releasedAt: typeof item.releasedAt === "string" ? item.releasedAt : (typeof item.released_at === "string" ? item.released_at : null),
                 pickingAt: typeof item.pickingAt === "string" ? item.pickingAt : (typeof item.picking_at === "string" ? item.picking_at : null),
