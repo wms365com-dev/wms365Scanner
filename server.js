@@ -19027,9 +19027,14 @@ async function getPortalInboundById(client, inboundId, downloadPathPrefix = "/ap
                 i.*,
                 fl.code as fulfillment_location_code,
                 fl.name as fulfillment_location_name,
-                fl.partner_name as fulfillment_partner_name
+                fl.partner_name as fulfillment_partner_name,
+                oa.id as receiving_owner_id,
+                cfl.default_receiving_bin
             from portal_inbounds i
             left join fulfillment_locations fl on fl.id = i.fulfillment_location_id
+            left join owner_accounts oa on oa.name = i.account_name
+            left join company_fulfillment_locations cfl
+              on cfl.account_name = i.account_name and cfl.fulfillment_location_id = i.fulfillment_location_id
             where i.id = $1
             limit 1
         `,
@@ -20436,9 +20441,14 @@ async function getAdminPortalInbounds(client = pool) {
                 i.*,
                 fl.code as fulfillment_location_code,
                 fl.name as fulfillment_location_name,
-                fl.partner_name as fulfillment_partner_name
+                fl.partner_name as fulfillment_partner_name,
+                oa.id as receiving_owner_id,
+                cfl.default_receiving_bin
             from portal_inbounds i
             left join fulfillment_locations fl on fl.id = i.fulfillment_location_id
+            left join owner_accounts oa on oa.name = i.account_name
+            left join company_fulfillment_locations cfl
+              on cfl.account_name = i.account_name and cfl.fulfillment_location_id = i.fulfillment_location_id
             order by i.created_at desc, i.id desc
             limit 200
         `
@@ -36051,13 +36061,16 @@ async function saveWarehouseReceivingDraft(client, inboundId, accountName, inbou
     }));
     const directBin = normalizeText(draft.directBin);
     for (const location of new Set(receivingLines.map((line) => line.receivedLocation))) {
+        assertCompanyReceivingStageLocation(inbound, location);
         await assertWarehouseLocationIsolation(client, { accountName, fulfillmentLocation: inbound, location, direction: "INBOUND", purpose: "Receiving location" });
         const conflict = await client.query(
             `select 1 from inventory_lines where location=$1 and account_name<>$2
-             union all select 1 from bin_locations where code=$1 and account_name not in ('',$2) limit 1`,
-            [location, accountName]
+             union all select 1 from bin_locations where code=$1
+                 and (account_name not in ('',$2) or ($3::bigint is not null and fulfillment_location_id <> $3))
+             limit 1`,
+            [location, accountName, toPositiveInt(inbound.fulfillmentLocationId)]
         );
-        if (conflict.rowCount) throw httpError(409, `BIN ${location} is in use by another company.`);
+        if (conflict.rowCount) throw httpError(409, `BIN ${location} is in use by another company or warehouse.`);
     }
     if (directBin) {
         const eligible = await client.query(
@@ -36240,6 +36253,7 @@ async function updateAdminPortalInboundStatus(client, inboundId, nextStatus, app
         }
         await client.query("delete from portal_inbound_receipt_allocations where inbound_id = $1", [inboundId]);
         for (const line of receivedLines) {
+            assertCompanyReceivingStageLocation(currentInbound, line.receivedLocation);
             await assertWarehouseLocationIsolation(client, {
                 accountName: currentInbound.accountName,
                 fulfillmentLocation: currentInbound,
@@ -36269,6 +36283,8 @@ async function updateAdminPortalInboundStatus(client, inboundId, nextStatus, app
                 transactionType: "RECEIVING",
                 sourceType: "PORTAL_INBOUND",
                 sourceId: inboundId,
+                fulfillmentLocationId: currentInbound.fulfillmentLocationId,
+                warehouseDirection: "INBOUND",
                 appUser,
                 source: "web_admin"
             });
@@ -39448,6 +39464,20 @@ function getWarehouseReceivingStageLocationCode(fulfillmentLocation = null) {
     return fulfillmentCode ? `${fulfillmentCode}-${WAREHOUSE_RECEIVING_STAGE_SUFFIX}` : DEFAULT_RECEIVING_STAGE_LOCATION;
 }
 
+function getCompanyReceivingStageLocationCode(inbound) {
+    const ownerId = String(inbound?.receiving_owner_id || "");
+    const warehouse = normalizeText(inbound?.fulfillment_location_code);
+    if (!/^[1-9]\d*$/.test(ownerId) || !warehouse) return "";
+    const code = `${warehouse}-OWN${ownerId}-REC`;
+    return code.length <= MAX_LOCATION_CODE_LENGTH && LOCATION_CODE_PATTERN.test(code) && !code.includes("--") ? code : "";
+}
+
+function assertCompanyReceivingStageLocation(inbound, location) {
+    if (/-OWN[1-9]\d*-REC$/.test(location) && location !== inbound.companyReceivingStageLocation) {
+        throw httpError(409, "That receiving staging bin is not assigned to this company and warehouse.");
+    }
+}
+
 function getWarehouseInvestigationHoldLocationCode(fulfillmentLocation = null) {
     const fulfillmentCode = getFulfillmentLocationCodeForWarehouseRule(fulfillmentLocation);
     return fulfillmentCode ? `${fulfillmentCode}-${WAREHOUSE_INVESTIGATION_HOLD_SUFFIX}` : "";
@@ -39915,18 +39945,20 @@ async function upsertCompanyFulfillmentLocation(client, assignmentInput) {
         throw httpError(400, "Choose a saved fulfillment location.");
     }
 
-    for (const [bin, pickable, type] of [
-        [entry.defaultReceivingBin, false, "RECEIVING_STAGE"],
-        [entry.defaultPickableBin, true, "STORAGE"]
+    for (const [bin, purpose] of [
+        [entry.defaultReceivingBin, "receiving"],
+        [entry.defaultPickableBin, "pickable"]
     ]) {
         if (!bin) continue;
         const match = await client.query(
             `select code from bin_locations b where b.code=$1 and b.account_name=$2
-             and b.fulfillment_location_id=$3 and b.is_pickable=$4 and b.location_type=$5
+             and b.fulfillment_location_id=$3
+             and ((b.is_pickable and b.location_type='STORAGE')
+                  or ($4='receiving' and not b.is_pickable and b.location_type='RECEIVING_STAGE'))
              and not exists (select 1 from inventory_lines i where i.location=b.code and i.quantity>0 and i.account_name<>$2)`,
-            [bin, entry.accountName, location.id, pickable, type]
+            [bin, entry.accountName, location.id, purpose]
         );
-        if (match.rowCount !== 1) throw httpError(409, "Choose a compatible bin assigned to this company and warehouse.");
+        if (match.rowCount !== 1) throw httpError(409, `Choose a compatible default ${purpose} bin assigned to this company and warehouse.`);
     }
 
     if (entry.isPrimary) {
@@ -44077,6 +44109,7 @@ function mapPortalInboundReceiptAllocationRow(row) {
 
 function mapPortalInboundRow(row, lines = [], documents = [], downloadPathPrefix = "/api/admin/portal-inbound-documents", palletLabels = [], receiptAllocations = []) {
     const mappedPalletLabels = palletLabels.map(mapPortalInboundPalletLabelRow);
+    const companyReceivingStageLocation = getCompanyReceivingStageLocationCode(row);
     const mappedReceiptAllocations = receiptAllocations.map(mapPortalInboundReceiptAllocationRow);
     const receiptAllocationsByLineId = new Map();
     mappedReceiptAllocations.forEach((allocation) => {
@@ -44122,7 +44155,12 @@ function mapPortalInboundRow(row, lines = [], documents = [], downloadPathPrefix
         palletLabels: mappedPalletLabels,
         receiptAllocations: mappedReceiptAllocations,
         ...(downloadPathPrefix === "/api/admin/portal-inbound-documents" && ["SUBMITTED", "ARRIVED"].includes(row.status)
-            ? { receivingDraft: row.receiving_draft || null } : {}),
+            ? {
+                receivingDraft: row.receiving_draft || null,
+                assignedReceivingStageLocation: row.default_receiving_bin || "",
+                companyReceivingStageLocation,
+                receivingStageLocationCode: row.default_receiving_bin || companyReceivingStageLocation || getWarehouseReceivingStageLocationCode(row)
+            } : {}),
         receiptPalletSummary: {
             totalPallets: new Set(mappedReceiptAllocations.map((entry) => normalizeText(entry.palletReference)).filter(Boolean)).size,
             standardPallets: new Set(mappedReceiptAllocations.filter((entry) => entry.palletReference && entry.palletSizeType === PORTAL_PALLET_SIZE_TYPES.STANDARD_40_48_55).map((entry) => normalizeText(entry.palletReference))).size,
@@ -44207,6 +44245,8 @@ function sanitizePortalInboundReceivingInput(payload, inbound) {
     const defaultLocation = normalizeText(
         payload?.receivingLocation
         || payload?.location
+        || inbound?.assignedReceivingStageLocation
+        || inbound?.companyReceivingStageLocation
         || getWarehouseReceivingStageLocationCode(inbound)
     ) || DEFAULT_RECEIVING_STAGE_LOCATION;
     return (Array.isArray(inbound?.lines) ? inbound.lines : []).flatMap((line) => {
@@ -47974,6 +48014,8 @@ module.exports = {
     moveInventoryToInvestigationHold,
     createInventoryMovementRecord,
     getWarehouseReceivingStageLocationCode,
+    getCompanyReceivingStageLocationCode,
+    assertCompanyReceivingStageLocation,
     isLocationScopedToFulfillmentWarehouse,
     recordInventoryTransaction,
     getInventoryTransactionHistory,

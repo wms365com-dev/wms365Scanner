@@ -84,6 +84,7 @@ test("Escape, close, and new actions guard unsaved sales-order changes first", (
     assert.match(keydown, /closeSalesOrderDocument\(\{ scroll: false \}\)/);
 
     const close = extractFunction("closeSalesOrderDocument");
+    assert.match(close, /await confirmDiscardWarehouseSalesOrderChanges/);
     assert.ok(close.indexOf("confirmDiscardWarehouseSalesOrderChanges()") < close.indexOf("window.history.back()"));
     assert.ok(close.indexOf("confirmDiscardWarehouseSalesOrderChanges()") < close.indexOf("showSalesOrderList"));
 
@@ -96,6 +97,9 @@ test("Escape, close, and new actions guard unsaved sales-order changes first", (
         assert.ok(back.indexOf("confirmDiscardWarehouseSalesOrderChanges()") < back.indexOf("setSection(target"));
     }
     assert.ok(close.indexOf('warehouseSalesOrderFormBaseline = ""') < close.indexOf("window.history.back()"));
+    assert.match(extractFunction("confirmDiscardWarehouseSalesOrderChanges"), /confirmWarehouseAction/);
+    assert.doesNotMatch(extractFunction("confirmDiscardWarehouseSalesOrderChanges"), /window\.confirm/);
+    assert.match(source, /event\.target === document\.body && document\.body\.classList\.contains\("sales-order-popout-open"\)/);
 });
 
 test("requested ship and delivery dates remain editable", () => {

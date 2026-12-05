@@ -13454,6 +13454,11 @@
             });
             ui.openSalesOrderNewBtn?.addEventListener("click", () => openNewSalesOrderDocument({ scroll: true }));
             ui.closeWarehouseOrderEntryBtn?.addEventListener("click", () => closeSalesOrderDocument({ scroll: true }));
+            document.body.addEventListener("click", (event) => {
+                if (event.target === document.body && document.body.classList.contains("sales-order-popout-open")) {
+                    closeSalesOrderDocument();
+                }
+            });
             ui.addWarehouseOrderLineBtn?.addEventListener("click", selectWarehouseSalesOrderItem);
             ui.resetWarehouseOrderBtn?.addEventListener("click", () => openNewSalesOrderDocument());
             ui.saveWarehouseOrderDraftBtn?.addEventListener("click", saveWarehouseSalesOrderDraft);
@@ -14398,9 +14403,9 @@
             return "";
         }
 
-        function goBackMobileSection(fallback = MOBILE_HOME_SECTION) {
+        async function goBackMobileSection(fallback = MOBILE_HOME_SECTION) {
             if (isWarehouseSalesOrderDocumentOpen()) {
-                if (!confirmDiscardWarehouseSalesOrderChanges()) return false;
+                if (!await confirmDiscardWarehouseSalesOrderChanges()) return false;
                 warehouseSalesOrderFormBaseline = "";
             }
             const target = popMobileHistorySection() || fallback;
@@ -14408,9 +14413,9 @@
             return true;
         }
 
-        function goBackDesktopSection(fallback = "home") {
+        async function goBackDesktopSection(fallback = "home") {
             if (isWarehouseSalesOrderDocumentOpen()) {
-                if (!confirmDiscardWarehouseSalesOrderChanges()) return false;
+                if (!await confirmDiscardWarehouseSalesOrderChanges()) return false;
                 warehouseSalesOrderFormBaseline = "";
             }
             const target = popDesktopHistorySection() || fallback;
@@ -24002,12 +24007,17 @@
 
         function confirmDiscardWarehouseSalesOrderChanges() {
             if (!hasUnsavedWarehouseSalesOrderChanges()) return true;
-            return window.confirm("Discard the unsaved changes to this sales order?");
+            return confirmWarehouseAction({
+                title: "Discard the unsaved changes to this sales order?",
+                message: "Changes made since the last save will be lost.",
+                confirmLabel: "Discard Changes",
+                danger: true
+            });
         }
 
         function confirmWarehouseAction({ title, message, confirmLabel = "Continue", danger = false } = {}) {
             const existing = document.getElementById("warehouseActionConfirmModal");
-            existing?.remove();
+            if (existing) return Promise.resolve(false);
             const modal = document.createElement("div");
             modal.id = "warehouseActionConfirmModal";
             modal.className = "feedback-modal";
@@ -24043,6 +24053,7 @@
                 const onKeyDown = (event) => {
                     if (event.key === "Escape") {
                         event.preventDefault();
+                        event.stopImmediatePropagation();
                         finish(false);
                     }
                 };
@@ -24154,11 +24165,16 @@
             if (currentOrder.status !== "RELEASED") {
                 return showMessage(ui.warehouseOrderMessage, `Only released orders can be reopened before picking. This order is ${currentOrder.status}.`, "error");
             }
-            const orderLabel = currentOrder.orderCode || editingWarehouseOrderId;
-            if (!window.confirm(`Reopen released order ${orderLabel} back to draft? This clears its reserved allocation so it can be edited or deleted.`)) {
+            const orderId = String(currentOrder.id);
+            const orderLabel = currentOrder.orderCode || orderId;
+            const actionButton = resolveActionButton(context, ui.reopenWarehouseOrderBtn);
+            if (!await confirmWarehouseAction({
+                title: `Reopen ${orderLabel} to Draft`,
+                message: "This clears the reserved allocation so the order can be edited and released again.",
+                confirmLabel: "Reopen to Draft"
+            })) {
                 return null;
             }
-            const actionButton = resolveActionButton(context, ui.reopenWarehouseOrderBtn);
             try {
                 return await runActionWithFeedback({
                     button: actionButton,
@@ -24166,12 +24182,12 @@
                     messageElement: ui.warehouseOrderMessage,
                     progressMessage: `Reopening order ${orderLabel} and clearing its allocation...`
                 }, async () => {
-                    const response = await requestJson(`/api/admin/portal-orders/${editingWarehouseOrderId}/reopen`, {
+                    const response = await requestJson(`/api/admin/portal-orders/${encodeURIComponent(orderId)}/reopen`, {
                         method: "POST"
                     });
                     await refreshPortalOrdersList(true);
-                    const reopenedOrder = getPortalOrderById(response?.order?.id || editingWarehouseOrderId) || sanitizePortalOrderRecord(response?.order);
-                    if (reopenedOrder) {
+                    const reopenedOrder = sanitizePortalOrderRecord(response?.order) || getPortalOrderById(orderId);
+                    if (reopenedOrder && String(editingWarehouseOrderId) === orderId) {
                         resetWarehouseSalesOrderForm(reopenedOrder);
                     }
                     showMessage(ui.warehouseOrderMessage, `Order ${response?.order?.orderCode || orderLabel} reopened to draft. You can now edit or delete it.`, "success");
@@ -24881,6 +24897,8 @@
         function getInboundReceivingStageLocation(inbound = {}) {
             const assignment = getInboundBinAssignment(inbound);
             if (assignment?.defaultReceivingBin) return assignment.defaultReceivingBin;
+            if (inbound.assignedReceivingStageLocation) return inbound.assignedReceivingStageLocation;
+            if (inbound.companyReceivingStageLocation) return inbound.companyReceivingStageLocation;
             const fulfillmentCode = norm(
                 inbound.fulfillmentLocationCode
                 || inbound.fulfillment_location_code
@@ -24933,6 +24951,7 @@
         function renderWarehouseInboundWorkflow(inbound = null) {
             if (!ui.warehouseInboundWorkflowPanel) return;
             if (!inbound?.id) {
+                delete ui.warehouseInboundWorkflowPanel.dataset.receivingInboundId;
                 ui.warehouseInboundWorkflowPanel.classList.add("hidden");
                 ui.warehouseInboundWorkflowPanel.innerHTML = "";
                 return;
@@ -25028,6 +25047,7 @@
             `;
 
             ui.warehouseInboundWorkflowPanel.classList.remove("hidden");
+            ui.warehouseInboundWorkflowPanel.dataset.receivingInboundId = String(inbound.id);
             ui.warehouseInboundWorkflowPanel.innerHTML = `
                 <div class="erp-document-process-head">
                     <div>
@@ -25105,17 +25125,17 @@
         function collectWarehouseInboundReceivingPayload(inbound, { validate = true, draft = false } = {}) {
             const lines = Array.isArray(inbound?.lines) ? inbound.lines : [];
             const defaultReceivingLocation = getInboundReceivingStageLocation(inbound);
-            const directBin = validate ? norm(ui.warehouseInboundWorkflowPanel?.querySelector("[data-inbound-direct-putaway]")?.value || "") : "";
+            const panel = ui.warehouseInboundWorkflowPanel;
+            const matchingPanel = panel?.dataset.receivingInboundId === String(inbound?.id);
+            const directBin = validate && matchingPanel ? norm(panel.querySelector("[data-inbound-direct-putaway]")?.value || "") : "";
             if (directBin && !getInboundDirectPutawayBins(inbound).includes(directBin)) {
                 return fail(ui.warehouseInboundMessage, "Choose a pickable bin assigned to this company and warehouse.");
             }
-            const rows = ui.warehouseInboundWorkflowPanel
-                ? [...ui.warehouseInboundWorkflowPanel.querySelectorAll("[data-inbound-receive-line]")]
-                : [];
+            const rows = matchingPanel ? [...panel.querySelectorAll("[data-inbound-receive-line]")] : [];
             const payloadLines = [];
 
             if (!rows.length) {
-                if (draft) return fail(ui.warehouseInboundMessage, "Open the receiving entry before saving.");
+                if (validate) return fail(ui.warehouseInboundMessage, "Open the receiving entry before saving or receiving.");
                 return {
                     receivingLines: lines.flatMap((line) => (Array.isArray(line.receiptAllocations) && line.receiptAllocations.length ? line.receiptAllocations : [{}]).map((allocation) => ({
                         id: line.id || "",
@@ -25195,9 +25215,6 @@
                     const allocations = payloadLines.filter((entry) => String(entry.id) === String(line.id || line.sku));
                     const total = allocations.reduce((sum, entry) => sum + Number(entry.receivedQuantity || 0), 0);
                     if (total <= 0) return fail(ui.warehouseInboundMessage, `Enter at least one received allocation for ${line.sku}.`);
-                    if (total !== Number(line.quantity || 0) && !window.confirm(`SKU ${line.sku} expected ${num(line.quantity)} but the split receipt totals ${num(total)}. Continue with this received quantity?`)) {
-                        return null;
-                    }
                     for (const allocation of allocations) {
                         if (!allocation.palletReference) continue;
                         const previous = palletSizes.get(allocation.palletReference);
@@ -25218,10 +25235,25 @@
             }
 
             if (draft) return { receivingLines: payloadLines, receivingLocation: directBin || defaultReceivingLocation, directBin };
-            if (directBin && !window.confirm(`Confirm all entered stock is physically in ${directBin} and ready to pick.`)) return null;
             return directBin
                 ? { receivingLines: payloadLines, receivingLocation: directBin, confirmDirectPutaway: true }
                 : { receivingLines: payloadLines, receivingLocation: defaultReceivingLocation };
+        }
+
+        async function confirmWarehouseInboundReceipt(inbound, payload) {
+            const differences = inbound.lines.flatMap((line) => {
+                const total = payload.receivingLines.filter((entry) => String(entry.id) === String(line.id || line.sku))
+                    .reduce((sum, entry) => sum + entry.receivedQuantity, 0);
+                return total === Number(line.quantity) ? [] : [`${line.sku}: received ${num(total)} of ${num(line.quantity)} expected.`];
+            });
+            if (payload.confirmDirectPutaway) {
+                differences.push(`Confirm the stock is physically in ${payload.receivingLocation} and ready to pick.`);
+            }
+            return !differences.length || await confirmWarehouseAction({
+                title: `Receive ${inbound.inboundCode}`,
+                message: differences.join("\n"),
+                confirmLabel: "Mark Received"
+            });
         }
 
         function buildPortalInboundReceivingDocumentHtml(inbound, receivingPayload = null) {
@@ -25531,7 +25563,7 @@
                         body: JSON.stringify(payload)
                     });
                     await refreshPortalInboundsList(true);
-                    const savedInbound = getPortalInboundRecordById(response?.inbound?.id || editingWarehouseInboundId) || sanitizePortalInboundRecord(response?.inbound);
+                    const savedInbound = sanitizePortalInboundRecord(response?.inbound) || getPortalInboundRecordById(editingWarehouseInboundId);
                     if (savedInbound) {
                         resetWarehouseInboundForm(savedInbound);
                     } else {
@@ -26312,14 +26344,14 @@
                     const inbound = getPortalInboundRecordById(inboundId);
                     if (nextStatus === "CANCELLED") {
                         const inboundLabel = inbound?.inboundCode || inboundId;
-                        if (!window.confirm(`Cancel purchase order ${inboundLabel}? The PO number stays in WMS365 history, active receiving work is closed, and the number will not be reused.`)) {
+                        if (!inbound || !await confirmWarehouseInboundCancellation(inboundLabel)) {
                             return;
                         }
                     }
                     const receivingPayload = nextStatus === "RECEIVED" && inbound
                         ? collectWarehouseInboundReceivingPayload(inbound)
                         : {};
-                    if (nextStatus === "RECEIVED" && !receivingPayload) return;
+                    if (nextStatus === "RECEIVED" && (!inbound || !receivingPayload || !await confirmWarehouseInboundReceipt(inbound, receivingPayload))) return;
                     await updatePortalInboundStatus(inboundId, nextStatus, statusButton, nextStatus === "CANCELLED"
                         ? { note: "Cancelled from WMS365 purchase order screen." }
                         : (receivingPayload || {}));
@@ -26360,7 +26392,7 @@
                     body: JSON.stringify({ status: nextStatus, ...(extraPayload || {}) })
                 });
                 await refreshPortalInboundsList(true);
-                const savedInbound = getPortalInboundRecordById(response?.inbound?.id || inboundId) || sanitizePortalInboundRecord(response?.inbound);
+                const savedInbound = sanitizePortalInboundRecord(response?.inbound) || getPortalInboundRecordById(inboundId);
                 if (savedInbound && String(savedInbound.id) === String(editingWarehouseInboundId)) {
                     resetWarehouseInboundForm(savedInbound);
                 }
@@ -26396,8 +26428,10 @@
             }
             const receivingPayload = inbound ? collectWarehouseInboundReceivingPayload(inbound) : null;
             if (!receivingPayload) return;
+            const actionButton = resolveActionButton(event, ui.purchaseOrderCommandReceiveBtn);
+            if (!await confirmWarehouseInboundReceipt(inbound, receivingPayload)) return;
             try {
-                await updatePortalInboundStatus(editingWarehouseInboundId, "RECEIVED", resolveActionButton(event, ui.purchaseOrderCommandReceiveBtn), receivingPayload);
+                await updatePortalInboundStatus(inbound.id, "RECEIVED", actionButton, receivingPayload);
             } catch (error) {
                 showMessage(ui.warehouseInboundMessage, error.message, "error");
             }
@@ -26414,24 +26448,33 @@
             if (!["SUBMITTED", "ARRIVED"].includes(inbound.status)) {
                 return showMessage(ui.warehouseInboundMessage, `Only submitted or checked-in purchase orders can be cancelled. This PO is ${inboundStatusDisplayLabel(inbound.status)}.`, "error");
             }
-            const inboundLabel = inbound.inboundCode || editingWarehouseInboundId;
-            if (!window.confirm(`Cancel purchase order ${inboundLabel}? The PO number stays in WMS365 history, active receiving work is closed, and the number will not be reused.`)) {
-                return null;
-            }
+            const inboundId = String(inbound.id);
+            const inboundLabel = inbound.inboundCode || inboundId;
+            const actionButton = resolveActionButton(event, ui.cancelWarehouseInboundBtn);
+            if (!await confirmWarehouseInboundCancellation(inboundLabel)) return null;
             try {
                 const response = await updatePortalInboundStatus(
-                    editingWarehouseInboundId,
+                    inboundId,
                     "CANCELLED",
-                    resolveActionButton(event, ui.cancelWarehouseInboundBtn),
+                    actionButton,
                     { note: "Cancelled from WMS365 purchase order screen." }
                 );
-                showPurchaseOrderList({ scroll: false });
+                if (String(editingWarehouseInboundId) === inboundId) showPurchaseOrderList({ scroll: false });
                 showMessage(ui.portalInboundsMessage || ui.warehouseInboundMessage, `Purchase order ${response?.inbound?.inboundCode || inboundLabel} cancelled and kept in history.`, "success");
                 return response;
             } catch (error) {
                 showMessage(ui.warehouseInboundMessage, error.message, "error");
                 return null;
             }
+        }
+
+        function confirmWarehouseInboundCancellation(inboundLabel) {
+            return confirmWarehouseAction({
+                title: `Cancel purchase order ${inboundLabel}`,
+                message: "The PO number stays in WMS365 history, active receiving work is closed, and the number will not be reused.",
+                confirmLabel: "Cancel PO",
+                danger: true
+            });
         }
 
         function getPortalOrdersRequestStatus() {
@@ -27033,8 +27076,8 @@
             if (scroll && isMobileView()) ui.warehouseOrderEntryCard?.scrollIntoView({ behavior: "smooth", block: "start" });
         }
 
-        function closeSalesOrderDocument({ scroll = false } = {}) {
-            if (!confirmDiscardWarehouseSalesOrderChanges()) return false;
+        async function closeSalesOrderDocument({ scroll = false } = {}) {
+            if (!await confirmDiscardWarehouseSalesOrderChanges()) return false;
             salesOrderOpenRequestSerial += 1;
             if (getSalesOrderIdFromUrl() && window.history.state?.wmsSalesOrderDetail) {
                 warehouseSalesOrderFormBaseline = "";
@@ -27047,8 +27090,8 @@
             return true;
         }
 
-        function openNewSalesOrderDocument({ scroll = false } = {}) {
-            if (!confirmDiscardWarehouseSalesOrderChanges()) return false;
+        async function openNewSalesOrderDocument({ scroll = false } = {}) {
+            if (!await confirmDiscardWarehouseSalesOrderChanges()) return false;
             salesOrderOpenRequestSerial += 1;
             syncSalesOrderRoute("", { replace: true });
             showSalesOrderDocument(null, { scroll });
@@ -27355,13 +27398,21 @@
         function buildPackingSlipHtml(order) {
             const orderBarcode = buildCode39Svg(order.orderCode || "", { height: 42, narrow: 2, wide: 5 });
             const shipFrom = formatPortalOrderShipFrom(order);
-            const lineRows = order.lines.map((line) => `
-                <tr>
-                    <td>${esc(line.sku)}</td>
-                    <td>${esc(line.description || "")}</td>
-                    <td>${esc(formatTrackedQuantity(line.quantity, line.trackingLevel, line.uomLabel))}</td>
-                </tr>
-            `).join("");
+            const isShipped = order.status === "SHIPPED";
+            const lineRows = order.lines.map((line) => {
+                const requested = Number(line.quantity);
+                const format = (count) => esc(formatTrackedQuantity(count, line.trackingLevel, line.uomLabel));
+                const shipped = isShipped ? getPackingSlipShippedQuantity(order, line) : null;
+                const short = shipped == null ? null : Math.max(0, requested - shipped);
+                const note = short > 0
+                    ? `SHORT SHIPMENT - shipped ${format(shipped)} of ${format(requested)}; ${format(short)} short.`
+                    : "";
+                return `<tr>
+                    <td>${esc(line.sku)}</td><td>${esc(line.description || "")}</td>
+                    <td>${format(requested)}</td>
+                    ${isShipped ? `<td>${shipped == null ? "Unverified" : format(shipped)}</td><td>${short == null ? "Unverified" : format(short)}${note ? `<br><strong>${note}</strong>` : ""}</td>` : ""}
+                </tr>`;
+            }).join("");
             return `<!doctype html><html><head><meta charset="utf-8"><title>Packing Slip ${esc(order.orderCode)}</title><style>
                 body{font-family:Arial,sans-serif;padding:24px;color:#111} h1{margin:0 0 8px}.document-header{display:flex;justify-content:space-between;align-items:flex-start;gap:24px}.order-barcode{width:240px;text-align:center;font-size:11px;font-weight:bold}.order-barcode svg{display:block;width:100%;height:54px}.meta{margin:0 0 16px;font-size:14px}table{width:100%;border-collapse:collapse;margin-top:16px}th,td{border:1px solid #ccc;padding:8px;text-align:left;vertical-align:top}th{background:#f3f6fb}.two-col{display:grid;grid-template-columns:1fr 1fr;gap:18px}.box{border:1px solid #ccc;padding:12px;border-radius:8px;min-height:92px}
             </style></head><body>
@@ -27372,8 +27423,28 @@
                     <div class="box"><strong>Ship From</strong><br>${shipFrom}</div>
                     <div class="box"><strong>Ship To</strong><br>${formatPortalOrderShipTo(order)}</div>
                 </div>
-                <table><thead><tr><th>SKU</th><th>Description</th><th>Qty</th></tr></thead><tbody>${lineRows}</tbody></table>
+                <table><thead><tr><th>SKU</th><th>Description</th><th>Ordered</th>${isShipped ? "<th>Shipped</th><th>Short</th>" : ""}</tr></thead><tbody>${lineRows}</tbody></table>
             </body></html>`;
+        }
+
+        function getPackingSlipShippedQuantity(order, line) {
+            const lineId = String(line.id || "");
+            if (!lineId) return null;
+            const matches = (lines) => (lines || []).filter((entry) => String(entry.orderLineId || "") === lineId);
+            const valid = (entry) => entry?.shippedQuantity != null && entry.shippedQuantity !== ""
+                && Number.isFinite(Number(entry.shippedQuantity)) && Number(entry.shippedQuantity) >= 0;
+            if (!order.warehouseAccessScoped) {
+                const confirmations = matches(order.shipmentLines);
+                return confirmations.length === 1 && valid(confirmations[0]) ? Number(confirmations[0].shippedQuantity) : null;
+            }
+            // The aggregate order confirmation can include quantities from locations outside this login.
+            const confirmations = (order.warehouseShipments || []).filter((shipment) => shipment.status === "SHIPPED")
+                .flatMap((shipment) => matches(shipment.lines));
+            if (!confirmations.length || confirmations.some((entry) => !valid(entry)
+                || !Number.isFinite(Number(entry.orderedQuantity)) || Number(entry.orderedQuantity) <= 0)) return null;
+            const covered = confirmations.reduce((sum, entry) => sum + Number(entry.orderedQuantity), 0);
+            return covered === Number(line.quantity)
+                ? confirmations.reduce((sum, entry) => sum + Number(entry.shippedQuantity), 0) : null;
         }
 
         function getShortPickBlockedTaskForOrder(order) {
@@ -28705,6 +28776,8 @@
             const locationCode = norm(ui.companyFulfillmentLocation?.value || getDefaultFulfillmentLocationCode());
             if (!accountName) return fail(ui.catalogMessage, "Choose the company before assigning a fulfillment location.", ui.companyFulfillmentAccount);
             if (!locationCode) return fail(ui.catalogMessage, "Create or choose a fulfillment location first.", ui.companyFulfillmentLocation);
+            const currentAssignment = (state.masters.companyFulfillmentLocations || []).find((assignment) =>
+                norm(assignment.accountName) === accountName && norm(assignment.locationCode) === locationCode);
             const submitButton = resolveActionButton(event);
 
             try {
@@ -28714,12 +28787,16 @@
                     messageElement: ui.catalogMessage,
                     progressMessage: `Assigning ${accountName} to ${locationCode}...`
                 }, async () => {
-                    await requestJson("/api/company-fulfillment-location", {
+                    const response = await requestJson("/api/company-fulfillment-location", {
                         method: "POST",
                         body: JSON.stringify({
                             accountName,
                             locationCode,
                             isPrimary: true,
+                            allowInbound: currentAssignment?.allowInbound,
+                            allowOutbound: currentAssignment?.allowOutbound,
+                            allowStorage: currentAssignment?.allowStorage,
+                            allowReturns: currentAssignment?.allowReturns,
                             note: ui.companyFulfillmentNote?.value || "",
                             defaultReceivingBin: document.getElementById("companyDefaultReceivingBin")?.value || "",
                             defaultPickableBin: document.getElementById("companyDefaultPickableBin")?.value || ""
@@ -28727,9 +28804,11 @@
                     });
                     await syncServerState(true);
                     setActiveCompany(accountName, { force: true, rerender: false });
+                    if (ui.companyFulfillmentLocation) ui.companyFulfillmentLocation.value = locationCode;
                     loadCompanyFulfillmentAssignment(accountName);
                     const location = getFulfillmentLocationByCode(locationCode);
-                    showMessage(ui.catalogMessage, `${accountName} now defaults to ${location?.name || locationCode}. Quote/Ship can still override ship-from when needed.`, "success");
+                    const receivingBin = response?.assignment?.defaultReceivingBin;
+                    showMessage(ui.catalogMessage, `${accountName} now defaults to ${location?.name || locationCode}.${receivingBin ? ` Default receiving bin: ${receivingBin}.` : ""} Quote/Ship can still override ship-from when needed.`, "success");
                 });
             } catch (error) {
                 showMessage(ui.catalogMessage, error.message, "error");
@@ -33523,6 +33602,8 @@
                 accountName,
                 status: String(item.status || "SUBMITTED").trim().toUpperCase(),
                     receivingDraft: Array.isArray(item.receivingDraft?.receivingLines) ? item.receivingDraft : null,
+                    assignedReceivingStageLocation: norm(item.assignedReceivingStageLocation || ""),
+                    companyReceivingStageLocation: norm(item.companyReceivingStageLocation || ""),
                 referenceNumber: String(item.referenceNumber || item.reference_number || item.poNumber || "").trim(),
                 carrierName: String(item.carrierName || item.carrier_name || "").trim(),
                 fulfillmentLocationId: String(item.fulfillmentLocationId || item.fulfillment_location_id || "").trim(),
@@ -33763,6 +33844,7 @@
                 expectedReadySummary: String(item.expectedReadySummary || item.expected_ready_summary || "").trim(),
                 processingTiming: item.processingTiming || item.processing_timing || null,
                 holidayClosures: Array.isArray(item.holidayClosures || item.holiday_closures) ? (item.holidayClosures || item.holiday_closures) : [],
+                warehouseAccessScoped: item.warehouseAccessScoped === true || item.warehouse_access_scoped === true,
                 fulfillmentGroups: Array.isArray(item.fulfillmentGroups || item.fulfillment_groups) ? (item.fulfillmentGroups || item.fulfillment_groups).map(sanitizePortalOrderFulfillmentGroup).filter(Boolean) : [],
                 createdAt: typeof item.createdAt === "string" ? item.createdAt : (typeof item.created_at === "string" ? item.created_at : null),
                 updatedAt: typeof item.updatedAt === "string" ? item.updatedAt : (typeof item.updated_at === "string" ? item.updated_at : new Date().toISOString()),
@@ -33896,13 +33978,14 @@
             const orderLineId = String(item?.orderLineId || item?.order_line_id || "").trim();
             const sku = norm(item?.sku);
             if (!orderLineId && !sku) return null;
+            const shippedQuantity = item?.shippedQuantity ?? item?.shipped_quantity;
             return {
                 id: item?.id != null ? String(item.id) : "",
                 orderId: item?.orderId != null ? String(item.orderId) : (item?.order_id != null ? String(item.order_id) : ""),
                 orderLineId,
                 sku,
                 orderedQuantity: Number(item?.orderedQuantity || item?.ordered_quantity || 0) || 0,
-                shippedQuantity: Number(item?.shippedQuantity || item?.shipped_quantity || 0) || 0,
+                shippedQuantity: shippedQuantity == null || shippedQuantity === "" || !Number.isFinite(Number(shippedQuantity)) ? null : Number(shippedQuantity),
                 confirmedBy: String(item?.confirmedBy || item?.confirmed_by || "").trim(),
                 confirmedAt: typeof item?.confirmedAt === "string" ? item.confirmedAt : (typeof item?.confirmed_at === "string" ? item.confirmed_at : null)
             };

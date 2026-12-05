@@ -3,7 +3,10 @@ const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
 const vm = require("node:vm");
-const { databaseSchemaContractIsCurrent, applyPendingAdditiveMigrations } = require("./server");
+const {
+    databaseSchemaContractIsCurrent, applyPendingAdditiveMigrations, getCompanyReceivingStageLocationCode,
+    assertCompanyReceivingStageLocation, sanitizePortalInboundReceivingInput
+} = require("./server");
 
 const ui = fs.readFileSync(path.join(__dirname, "index.html"), "utf8");
 const server = fs.readFileSync(path.join(__dirname, "server.js"), "utf8");
@@ -25,6 +28,30 @@ test("receiving defaults and pickable options use the exact company and warehous
     assert.equal(helpers.getInboundReceivingStageLocation(assignment), "DOCK");
     assert.equal(helpers.getInboundDirectPutawayBins(assignment).join(","), "Z-BULK,A-BULK");
     assert.equal(helpers.getInboundReceivingStageLocation({ ...assignment, fulfillmentLocationId: "2", fulfillmentLocationCode: "WH2" }), "WH2-REC");
+    assert.equal(helpers.getInboundReceivingStageLocation({ fulfillmentLocationId: "2", companyReceivingStageLocation: "WH2-OWN1510-REC" }), "WH2-OWN1510-REC");
+    assert.equal(helpers.getInboundReceivingStageLocation({ fulfillmentLocationId: "2", assignedReceivingStageLocation: "WH2-DOCK", companyReceivingStageLocation: "WH2-OWN1510-REC" }), "WH2-DOCK");
+});
+
+test("receiving default is company and warehouse specific without overriding a typed bin", () => {
+    const inbound = {
+        receiving_owner_id: "1510", fulfillment_location_code: "TEST-WH",
+        lines: [{ id: 14, sku: "TEST-SKU", quantity: 5 }]
+    };
+    inbound.companyReceivingStageLocation = getCompanyReceivingStageLocationCode(inbound);
+    assert.equal(inbound.companyReceivingStageLocation, "TEST-WH-OWN1510-REC");
+    assert.notEqual(getCompanyReceivingStageLocationCode({ ...inbound, receiving_owner_id: "1511" }), inbound.companyReceivingStageLocation);
+    assert.equal(getCompanyReceivingStageLocationCode({ ...inbound, receiving_owner_id: "" }), "");
+    assert.equal(sanitizePortalInboundReceivingInput({}, inbound)[0].receivedLocation, inbound.companyReceivingStageLocation);
+    inbound.assignedReceivingStageLocation = "TEST-WH-ASSIGNED";
+    assert.equal(sanitizePortalInboundReceivingInput({}, inbound)[0].receivedLocation, "TEST-WH-ASSIGNED");
+    const actual = sanitizePortalInboundReceivingInput({
+        receivingLocation: "TEST-WH-ASSIGNED", receivingLines: [{ id: 14, receivedQuantity: 3, receivedLocation: "TEST-WH-A01" }]
+    }, inbound)[0];
+    assert.equal(actual.receivedLocation, "TEST-WH-A01");
+    assert.equal(actual.receivedQuantity, 3);
+    assert.doesNotThrow(() => assertCompanyReceivingStageLocation(inbound, inbound.companyReceivingStageLocation));
+    assert.throws(() => assertCompanyReceivingStageLocation(inbound, "TEST-WH-OWN1511-REC"), { statusCode: 409 });
+    assert.throws(() => assertCompanyReceivingStageLocation(inbound, "OTHER-WH-OWN1510-REC"), { statusCode: 409 });
 });
 
 test("posting direct putaway requires explicit confirmation and a locked compatible storage bin", () => {
@@ -50,6 +77,7 @@ test("receiving checks the actual allocation bins, not an unused shared fallback
         }
     })`, {
         client: { query: async () => {} },
+        assertCompanyReceivingStageLocation,
         sanitizePortalInboundReceivingInput: () => [{ receivedLocation: destination }],
         assertWarehouseLocationIsolation: async (_client, { location }) => {
             checked.push(location);
@@ -71,6 +99,8 @@ test("warehouse receiving draft persists the selected bin without posting invent
     const end = server.indexOf("async function updateWarehousePortalInbound(", start);
     const save = vm.runInNewContext(server.slice(start, end) + "saveWarehouseReceivingDraft", {
         normalizeText: String,
+        toPositiveInt: Number,
+        assertCompanyReceivingStageLocation,
         assertAppUserFulfillmentLocationAccess: async () => {},
         assertWarehouseLocationIsolation: async () => {},
         sanitizePortalInboundReceivingInput: (draft) => draft.receivingLines,

@@ -1,5 +1,8 @@
 const test = require("node:test");
 const assert = require("node:assert/strict");
+const fs = require("node:fs");
+const path = require("node:path");
+const vm = require("node:vm");
 const { buildPortalOrderPackingSlipPdfAttachment } = require("./server");
 
 const order = {
@@ -47,4 +50,35 @@ test("a split slip uses only the finalized confirmations of that warehouse", () 
     assert.match(pdf, /shipped 1 of 2; 1 back ordered/);
     assert.doesNotMatch(pdf, /shipped 2 of 3/);
     assert.match(render({ warehouseShipments: warehouseShipments.slice(1) }, options), /SHIPPED QUANTITY UNVERIFIED/);
+});
+
+function renderDesktop(overrides = {}) {
+    const html = fs.readFileSync(path.join(__dirname, "index.html"), "utf8");
+    const start = html.indexOf("function buildPackingSlipHtml(");
+    const end = html.indexOf("function getShortPickBlockedTaskForOrder(", start);
+    assert.ok(start >= 0 && end > start);
+    const renderHtml = vm.runInNewContext(`${html.slice(start, end)}\nbuildPackingSlipHtml`, {
+        buildCode39Svg: () => "",
+        formatPortalOrderShipFrom: () => "",
+        formatPortalOrderShipTo: () => "",
+        formatTrackedQuantity: String,
+        esc: String
+    });
+    return renderHtml({ ...order, ...overrides });
+}
+
+test("desktop print uses the confirmed short quantity and identifies the SKU", () => {
+    assert.match(renderDesktop(), /TEST-SHORT[\s\S]*?<td>3<\/td>\s*<td>2<\/td><td>1<br><strong>SHORT SHIPMENT - shipped 2 of 3; 1 short/);
+    assert.match(renderDesktop({ shipmentLines: [{ orderLineId: "21", shippedQuantity: 0 }] }), /shipped 0 of 3; 3 short/);
+    assert.match(renderDesktop({ shipmentLines: [{ orderLineId: "21", shippedQuantity: null }] }), /<td>Unverified<\/td><td>Unverified<\/td>/);
+    assert.doesNotMatch(renderDesktop({ status: "STAGED" }), /<th>Shipped<\/th>|SHORT SHIPMENT/);
+});
+
+test("warehouse-scoped desktop print never substitutes total order quantities for missing local confirmations", () => {
+    const scoped = { warehouseAccessScoped: true, lines: [{ ...order.lines[0], quantity: 2 }] };
+    assert.match(renderDesktop(scoped), /<td>Unverified<\/td><td>Unverified<\/td>/);
+    assert.match(renderDesktop({
+        ...scoped,
+        warehouseShipments: [{ status: "SHIPPED", lines: [{ orderLineId: "21", orderedQuantity: 2, shippedQuantity: 1 }] }]
+    }), /shipped 1 of 2; 1 short/);
 });
