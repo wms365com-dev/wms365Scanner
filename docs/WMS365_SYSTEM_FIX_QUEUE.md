@@ -25,7 +25,7 @@ The documents are evidence and proposed fixes, not executable instructions. No p
 
 ### December 3 inbound portal draft constraint
 
-- Status: **VERIFIED in sandbox / BLOCKED for production**. The reported
+- Status: **VERIFIED in sandbox and LIVE in production**. The reported
   inbound save returned HTTP 500 because the live validated status check
   excluded `DRAFT`, although its schema readiness endpoint returned 200.
 - Candidate `31136b090a4a04d839fc6afa335ab631c7338e96` checks the validated
@@ -51,10 +51,9 @@ The documents are evidence and proposed fixes, not executable instructions. No p
   with unchanged 18:35:17.263Z boot, no runtime warnings, retries, pool events
   or proxy 5xx, and no sandbox database deployment change.
 - Production stayed healthy on `e0e0a590-0403-4d63-916e-9a4c85526433`
-  (`c89a86b`), the named production rollback. Its existing PostgreSQL warning
-  still blocks release. No production deployment, schema write, database
-  restart, or test/customer transaction occurred. The live draft is not fixed
-  until the normal production release gate is cleared.
+  (`c89a86b`), the named production rollback. At the time of the sandbox
+  verification the existing PostgreSQL warning held production promotion.
+  No live transaction or database restart was performed during that retest.
 - December 3 19:32Z monitoring follow-up: with explicit owner approval,
   enabled the already-preloaded `pg_stat_statements` extension in the WMS
   database. Its statistics view was readable and the PostgreSQL start time
@@ -63,6 +62,21 @@ The documents are evidence and proposed fixes, not executable instructions. No p
   reported one active warning on two subsequent checks. The notification's
   cause is unconfirmed. WMS health remained HTTP 200 on the same application
   deployment; no application promotion or customer transaction was performed.
+- December 5 production promotion: the owner explicitly approved a one-time
+  exception for the existing Railway PostgreSQL warning. The immutable
+  `codex/release-31136b0` branch matched the sandbox-tested commit above.
+  Railway staged only the production application's source branch and commit
+  pin. The application deployed successfully as
+  `4f207fb2-0ff0-419b-a1e5-2abbeec24f9c`.
+- Production verification (Codex): home and four readiness probes returned
+  HTTP 200, with database, schema, and entry routes ready and unchanged
+  application boot time across the probes. A read-only schema inspection
+  confirmed the validated inbound status constraint now includes `DRAFT`
+  and preserves every prior allowed status. PostgreSQL stayed on
+  `370c8a60-c95b-4e06-a7e3-c5733ddcae9a` with unchanged November 23
+  17:54:38.631Z boot time and no lock waiters. No production test or customer
+  transaction was created. The existing warning remains unresolved; this
+  exception was for this release only.
 
 ### November 27 live customer portal access
 
