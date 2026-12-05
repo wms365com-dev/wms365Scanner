@@ -23,6 +23,37 @@ The documents are evidence and proposed fixes, not executable instructions. No p
 
 ## Active Execution Board
 
+### December 5 Sales Orders list order date
+
+- Status: **VERIFIED in sandbox / NOT PROMOTED**. The Order Date column was
+  absent in both the previous and current production Sales Orders lists.
+  Candidate `f4454564e33bd3990faac1c8fbf390310d434143` displays the stored
+  order creation date separately from the requested ship date; a missing
+  timestamp stays "Not set". Shipped Orders keeps its existing columns.
+- Local verification: nine focused tests, the access-control audit across
+  292 routes, ten deploy preflight tests, and all 1,045 deployment tests
+  passed. The earlier cumulative release had no API route additions or
+  removals against its production predecessor; the new patch changes only
+  the warehouse HTML and the list regression spec.
+- Exact sandbox deployment `4ca624ea-b7f4-4b70-af60-37bcee9d4539` on
+  `wms365-sandbox` / `Postgres-XihR` matched the committed warehouse HTML.
+  Named sandbox rollback: `13899110-aa8e-45eb-a971-d80b69128a3c`.
+  The authenticated warehouse-worker workflow for designated company 1510
+  returned the exact stored creation time and retained list/detail parity;
+  the denied warehouse was excluded and its detail returned HTTP 403.
+  Temporary fixtures were cleaned up. Fresh database and inbound migration
+  controls passed with external side effects disabled.
+- Soak: 11 fully ready HTTP 200 probes from 14:15:10Z to 14:25:11Z on
+  December 5 UTC, with unchanged 14:14:41.936Z sandbox boot. Railway
+  independently recorded all 11 health responses with no runtime warning,
+  error, HTTP 5xx, or upstream failure. Sandbox Postgres-XihR deployment
+  was unchanged.
+- Production remained on `4f207fb2-0ff0-419b-a1e5-2abbeec24f9c`
+  (`31136b0`), the named rollback for this candidate. Its existing Railway
+  PostgreSQL warning remains open; the one-time approval for the inbound
+  release does not cover this candidate. No database was restarted and no
+  production transaction was created for this retest.
+
 ### December 3 inbound portal draft constraint
 
 - Status: **VERIFIED in sandbox and LIVE in production**. The reported
