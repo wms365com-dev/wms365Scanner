@@ -2483,10 +2483,16 @@
                     <label class="field"><span>Purchase Order / Reference #</span><input id="inboundReferenceNumber" type="text" placeholder="Required"></label>
                     <label class="field"><span>Carrier</span><input id="inboundCarrierName" type="text" placeholder="Optional"></label>
                     <label class="field">
-                        <span>Expected Arrival Date</span>
+                        <span>Delivery Date</span>
                         <input id="inboundExpectedDate" type="date">
                         <span class="meta">Same-day inbound notices are not available. Choose tomorrow or a future date.</span>
                     </label>
+                    <label class="field"><span>Delivery Window Start</span><input id="inboundWindowStart" type="time" max="14:59" aria-describedby="inboundWindowHint"></label>
+                    <label class="field"><span>Delivery Window End</span><input id="inboundWindowEnd" type="time" max="15:00" aria-describedby="inboundWindowHint"></label>
+                    <p class="meta span-2" id="inboundWindowHint">Required in warehouse local time. End the window by 3:00 PM.</p>
+                    <label class="field"><span>Estimated Standard Pallets</span><input id="inboundStandardPallets" type="number" min="0" max="9999" step="1" inputmode="numeric" aria-describedby="inboundPalletHint"></label>
+                    <label class="field"><span>Estimated Oversize Pallets</span><input id="inboundOversizePallets" type="number" min="0" max="9999" step="1" inputmode="numeric" aria-describedby="inboundPalletHint"></label>
+                    <p class="meta span-2" id="inboundPalletHint">Standard: 40 x 48 x 55 inches. Any pallet outside those dimensions is Oversize. Enter an estimated count of at least one pallet.</p>
                     <label class="field"><span>Contact Name</span><input id="inboundContactName" type="text" placeholder="Required"></label>
                     <label class="field"><span>Contact Tel</span><input id="inboundContactPhone" type="text" placeholder="Optional"></label>
                     <label class="field span-2"><span>Notes</span><input id="inboundNotes" type="text" placeholder="Optional notes for receiving"></label>
@@ -3114,6 +3120,10 @@
             inboundReferenceNumber: document.getElementById("inboundReferenceNumber"),
             inboundCarrierName: document.getElementById("inboundCarrierName"),
             inboundExpectedDate: document.getElementById("inboundExpectedDate"),
+            inboundWindowStart: document.getElementById("inboundWindowStart"),
+            inboundWindowEnd: document.getElementById("inboundWindowEnd"),
+            inboundStandardPallets: document.getElementById("inboundStandardPallets"),
+            inboundOversizePallets: document.getElementById("inboundOversizePallets"),
             inboundDocumentType: document.getElementById("inboundDocumentType"),
             inboundDocumentFiles: document.getElementById("inboundDocumentFiles"),
             inboundPendingDocuments: document.getElementById("inboundPendingDocuments"),
@@ -5926,6 +5936,8 @@
                         <div class="order-summary-grid">
                             <div class="detail"><span>Reference</span><strong>${esc(inbound.referenceNumber || "None")}</strong></div>
                             <div class="detail"><span>Expected</span><strong>${esc(inbound.expectedDate || "Not set")}</strong></div>
+                            ${inbound.deliveryPlan?.windowStart && inbound.deliveryPlan?.windowEnd ? `<div class="detail"><span>Requested window (local)</span><strong>${esc(inbound.deliveryPlan.windowStart)} to ${esc(inbound.deliveryPlan.windowEnd)}</strong></div>` : ""}
+                            ${inbound.deliveryPlan?.totalPallets ? `<div class="detail"><span>Estimated pallets</span><strong>${esc(inbound.deliveryPlan.standardPallets || 0)} standard, ${esc(inbound.deliveryPlan.oversizePallets || 0)} oversize</strong></div>` : ""}
                             <div class="detail"><span>Lines / Qty</span><strong>${esc(inbound.lines.length)} line${inbound.lines.length === 1 ? "" : "s"} / ${esc(num(inboundTotalQuantity(inbound)))}</strong></div>
                             <div class="detail"><span>Appointments</span><strong>${esc(num(appointments.length))}</strong></div>
                         </div>
@@ -6551,6 +6563,12 @@
                 referenceNumber: ui.inboundReferenceNumber.value,
                 carrierName: ui.inboundCarrierName.value,
                 expectedDate: ui.inboundExpectedDate.value,
+                deliveryPlan: {
+                    windowStart: ui.inboundWindowStart.value,
+                    windowEnd: ui.inboundWindowEnd.value,
+                    standardPallets: ui.inboundStandardPallets.value,
+                    oversizePallets: ui.inboundOversizePallets.value
+                },
                 contactName: ui.inboundContactName.value,
                 contactPhone: ui.inboundContactPhone.value,
                 notes: ui.inboundNotes.value,
@@ -6564,6 +6582,10 @@
             ui.inboundReferenceNumber.value = inbound.referenceNumber || "";
             ui.inboundCarrierName.value = inbound.carrierName || "";
             ui.inboundExpectedDate.value = inbound.expectedDate || "";
+            ui.inboundWindowStart.value = inbound.deliveryPlan?.windowStart || "";
+            ui.inboundWindowEnd.value = inbound.deliveryPlan?.windowEnd || "";
+            ui.inboundStandardPallets.value = inbound.deliveryPlan?.standardPallets ?? "";
+            ui.inboundOversizePallets.value = inbound.deliveryPlan?.oversizePallets ?? "";
             ui.inboundContactName.value = inbound.contactName || "";
             ui.inboundContactPhone.value = inbound.contactPhone || "";
             ui.inboundNotes.value = inbound.notes || "";
@@ -6616,6 +6638,16 @@
                             ui.inboundExpectedDate
                         );
                     }
+                    const plan = inbound.deliveryPlan;
+                    if (!plan.windowStart || !plan.windowEnd || plan.windowStart >= plan.windowEnd || plan.windowEnd > "15:00") {
+                        return fail(ui.portalMessage, "Enter a delivery window that ends by 3:00 PM warehouse local time and starts before it ends.",
+                            plan.windowStart ? ui.inboundWindowEnd : ui.inboundWindowStart);
+                    }
+                    if (!ui.inboundStandardPallets.validity.valid || !ui.inboundOversizePallets.validity.valid
+                        || Number(plan.standardPallets) + Number(plan.oversizePallets) < 1) {
+                        return fail(ui.portalMessage, "Enter an estimated count of at least one standard or oversize pallet (whole numbers only).",
+                            ui.inboundStandardPallets.validity.valid && plan.standardPallets ? ui.inboundOversizePallets : ui.inboundStandardPallets);
+                    }
                     const documentCategory = String(ui.inboundDocumentType?.value || "");
                     if (portalState.inboundDraftDocumentFiles.length && !["SHIPMENT_BOL", "SHIPMENT_PACKING_SLIP"].includes(documentCategory)) {
                         return fail(
@@ -6644,13 +6676,13 @@
                     if (!savedInbound?.inboundCode) {
                         throw new Error("The purchase order was submitted, but the confirmation could not be read. Refresh My Purchase Orders to confirm it is listed.");
                     }
-                    portalState.inbounds.unshift(savedInbound);
+                    portalState.inbounds = [savedInbound, ...portalState.inbounds.filter((entry) => entry.id !== savedInbound.id)];
                     renderInbounds();
                     resetInboundForm();
                     renderDeliveryInboundOptions(savedInbound.id);
                     prefillDeliveryFromInbound(savedInbound);
                     setView("delivery");
-                    setMessage(`Submitted purchase order ${savedInbound.inboundCode}. Choose a delivery date and request the appointment.`, "success");
+                    setMessage(`Submitted purchase order ${savedInbound.inboundCode} with your requested window and pallet estimate. The appointment is not yet booked.`, "success");
                 });
             } catch (error) {
                 setMessage(error.message, 'error');
@@ -6700,6 +6732,7 @@
             if (ui.deliveryInboundId) ui.deliveryInboundId.value = String(inbound.id || "");
             ui.deliveryReferenceNumber.value = inbound.referenceNumber || inbound.inboundCode || "";
             if (inbound.expectedDate && !ui.deliveryRequestedDate.value) ui.deliveryRequestedDate.value = inbound.expectedDate;
+            if (inbound.deliveryPlan?.windowStart && !ui.deliveryRequestedTime.value) ui.deliveryRequestedTime.value = inbound.deliveryPlan.windowStart;
             if (inbound.carrierName && !ui.deliveryCarrierName.value) ui.deliveryCarrierName.value = inbound.carrierName;
             if (inbound.contactName && !ui.deliveryContactName.value) ui.deliveryContactName.value = inbound.contactName;
             if (inbound.contactPhone && !ui.deliveryContactPhone.value) ui.deliveryContactPhone.value = inbound.contactPhone;
@@ -9387,6 +9420,7 @@
                 referenceNumber: String(inbound.referenceNumber || inbound.reference_number || ""),
                 carrierName: String(inbound.carrierName || inbound.carrier_name || ""),
                 expectedDate: String(inbound.expectedDate || inbound.expected_date || ""),
+                deliveryPlan: inbound.deliveryPlan || null,
                 arrivedAt: inbound.arrivedAt || inbound.arrived_at || null,
                 arrivedBy: String(inbound.arrivedBy || inbound.arrived_by || ""),
                 arrivalNote: String(inbound.arrivalNote || inbound.arrival_note || ""),

@@ -8717,6 +8717,10 @@
                     <div class="library-grid" style="margin-top: 1rem; margin-bottom: 1rem;">
                         <div class="helper" id="portalAccessEditorCard">
                             <h3>Company Portal Access</h3>
+                            <div class="button-row">
+                                <span class="meta" id="portalCompanyAccessStatus" aria-live="polite"></span>
+                                <button class="btn ghost mini" id="managePortalCompanyFeaturesBtn" type="button" hidden>Manage Feature Access</button>
+                            </div>
                             <p class="meta">Add one or more portal users under the same company. Each user logs in with their own email and password.</p>
                             <form id="portalAccessForm" class="form-grid" autocomplete="off">
                                 <input id="portalAccessId" type="hidden">
@@ -8746,7 +8750,8 @@
                                 <div class="field span-2">
                                     <span>Portal Permissions</span>
                                     <label class="checkbox-line"><input id="portalPermInventory" type="checkbox" checked><span>Inventory and exports</span></label>
-                                    <label class="checkbox-line"><input id="portalPermOrders" type="checkbox" checked><span>Orders, inbounds, appointments, and kitting</span></label>
+                                    <label class="checkbox-line"><input id="portalPermOrders" type="checkbox"><span>Sales orders and kitting</span></label>
+                                    <label class="checkbox-line"><input id="portalPermInbounds" type="checkbox"><span>Purchase orders and delivery appointments</span></label>
                                     <label class="checkbox-line"><input id="portalPermDocuments" type="checkbox" checked><span>Documents and attachments</span></label>
                                     <label class="checkbox-line"><input id="portalPermBilling" type="checkbox"><span>Invoices and billing</span></label>
                                     <label class="checkbox-line"><input id="portalPermAdmin" type="checkbox"><span>Portal item maintenance</span></label>
@@ -11516,6 +11521,7 @@
         const PORTAL_PERMISSION_KEYS = Object.freeze({
             INVENTORY: "inventory-only",
             ORDER_ENTRY: "order-entry",
+            INBOUND_ENTRY: "inbound-entry",
             DOCUMENT_ACCESS: "document-access",
             BILLING: "billing",
             ADMIN: "admin"
@@ -12256,6 +12262,9 @@
             portalAccessSendWelcome: document.getElementById("portalAccessSendWelcome"),
             portalPermInventory: document.getElementById("portalPermInventory"),
             portalPermOrders: document.getElementById("portalPermOrders"),
+            portalPermInbounds: document.getElementById("portalPermInbounds"),
+            portalCompanyAccessStatus: document.getElementById("portalCompanyAccessStatus"),
+            managePortalCompanyFeaturesBtn: document.getElementById("managePortalCompanyFeaturesBtn"),
             portalPermDocuments: document.getElementById("portalPermDocuments"),
             portalPermBilling: document.getElementById("portalPermBilling"),
             portalPermAdmin: document.getElementById("portalPermAdmin"),
@@ -13347,6 +13356,14 @@
             ui.companyFulfillmentLocation?.addEventListener("change", loadCompanyFulfillmentBinDefaults);
             document.getElementById("masterItemForm").addEventListener("submit", saveMasterItem);
             document.getElementById("portalAccessForm").addEventListener("submit", savePortalAccess);
+            ui.managePortalCompanyFeaturesBtn?.addEventListener("click", () => {
+                const company = getActiveCompany();
+                if (!company || !currentUserIsSuperAdmin()) return;
+                syncCompanyFeatureDraft(company, { force: true });
+                setSection("backup");
+                renderCompanyFeatureDashboard();
+                ui.companyFeatureChecklist?.scrollIntoView({ block: "nearest" });
+            });
             ui.companySetupForm?.addEventListener("submit", saveCompanySetup);
             ui.companySetupPricingPlan?.addEventListener("change", () => {
                 if (ui.companySetupPricingPlan.value === "GREY_WOLF_3PL_CUSTOMER" && ui.companySetupAccessMode) {
@@ -20893,7 +20910,8 @@
         function defaultPortalPermissionsForCompany(company) {
             return {
                 [PORTAL_PERMISSION_KEYS.INVENTORY]: companyHasFeature(company, COMPANY_FEATURE_KEYS.CUSTOMER_PORTAL),
-                [PORTAL_PERMISSION_KEYS.ORDER_ENTRY]: companyHasFeature(company, COMPANY_FEATURE_KEYS.ORDER_ENTRY) || companyHasFeature(company, COMPANY_FEATURE_KEYS.INBOUND_NOTICES),
+                [PORTAL_PERMISSION_KEYS.ORDER_ENTRY]: companyHasFeature(company, COMPANY_FEATURE_KEYS.ORDER_ENTRY),
+                [PORTAL_PERMISSION_KEYS.INBOUND_ENTRY]: companyHasFeature(company, COMPANY_FEATURE_KEYS.INBOUND_NOTICES),
                 [PORTAL_PERMISSION_KEYS.DOCUMENT_ACCESS]: companyHasFeature(company, COMPANY_FEATURE_KEYS.CUSTOMER_PORTAL),
                 [PORTAL_PERMISSION_KEYS.BILLING]: companyHasFeature(company, COMPANY_FEATURE_KEYS.BILLING),
                 [PORTAL_PERMISSION_KEYS.ADMIN]: false
@@ -20902,7 +20920,8 @@
 
         function setPortalAccessPermissionInputs(permissions = {}) {
             if (ui.portalPermInventory) ui.portalPermInventory.checked = permissions[PORTAL_PERMISSION_KEYS.INVENTORY] !== false;
-            if (ui.portalPermOrders) ui.portalPermOrders.checked = permissions[PORTAL_PERMISSION_KEYS.ORDER_ENTRY] !== false;
+            if (ui.portalPermOrders) ui.portalPermOrders.checked = permissions[PORTAL_PERMISSION_KEYS.ORDER_ENTRY] === true;
+            if (ui.portalPermInbounds) ui.portalPermInbounds.checked = permissions[PORTAL_PERMISSION_KEYS.INBOUND_ENTRY] === true;
             if (ui.portalPermDocuments) ui.portalPermDocuments.checked = permissions[PORTAL_PERMISSION_KEYS.DOCUMENT_ACCESS] !== false;
             if (ui.portalPermBilling) ui.portalPermBilling.checked = permissions[PORTAL_PERMISSION_KEYS.BILLING] === true;
             if (ui.portalPermAdmin) ui.portalPermAdmin.checked = permissions[PORTAL_PERMISSION_KEYS.ADMIN] === true;
@@ -20912,6 +20931,7 @@
             return {
                 [PORTAL_PERMISSION_KEYS.INVENTORY]: ui.portalPermInventory?.checked === true,
                 [PORTAL_PERMISSION_KEYS.ORDER_ENTRY]: ui.portalPermOrders?.checked === true,
+                [PORTAL_PERMISSION_KEYS.INBOUND_ENTRY]: ui.portalPermInbounds?.checked === true,
                 [PORTAL_PERMISSION_KEYS.DOCUMENT_ACCESS]: ui.portalPermDocuments?.checked === true,
                 [PORTAL_PERMISSION_KEYS.BILLING]: ui.portalPermBilling?.checked === true,
                 [PORTAL_PERMISSION_KEYS.ADMIN]: ui.portalPermAdmin?.checked === true
@@ -20921,7 +20941,8 @@
         function portalPermissionSummary(permissions = {}) {
             const labels = [];
             if (permissions[PORTAL_PERMISSION_KEYS.INVENTORY]) labels.push("Inventory");
-            if (permissions[PORTAL_PERMISSION_KEYS.ORDER_ENTRY]) labels.push("Orders");
+            if (permissions[PORTAL_PERMISSION_KEYS.ORDER_ENTRY]) labels.push("Sales orders");
+            if (permissions[PORTAL_PERMISSION_KEYS.INBOUND_ENTRY]) labels.push("Purchase orders");
             if (permissions[PORTAL_PERMISSION_KEYS.DOCUMENT_ACCESS]) labels.push("Docs");
             if (permissions[PORTAL_PERMISSION_KEYS.BILLING]) labels.push("Billing");
             if (permissions[PORTAL_PERMISSION_KEYS.ADMIN]) labels.push("Admin");
@@ -22011,17 +22032,14 @@
 
         function renderPortalAccessList(errorText = "") {
             const company = getActiveCompany();
-            if (ui.portalAccessEditorCard && company) {
-                ui.portalAccessEditorCard.classList.toggle("disabled", !companyHasFeature(company, COMPANY_FEATURE_KEYS.CUSTOMER_PORTAL));
+            const flags = company ? getCompanyFeatureFlags(company) : {};
+            ui.portalAccessEditorCard?.classList.toggle("disabled", Boolean(company && !flags[COMPANY_FEATURE_KEYS.CUSTOMER_PORTAL]));
+            if (ui.portalCompanyAccessStatus) {
+                const status = (key) => flags[key] === true ? "on" : "off";
+                ui.portalCompanyAccessStatus.textContent = company
+                    ? `Company portal: ${status(COMPANY_FEATURE_KEYS.CUSTOMER_PORTAL)} | Sales Orders: ${status(COMPANY_FEATURE_KEYS.ORDER_ENTRY)} | Purchase Orders: ${status(COMPANY_FEATURE_KEYS.INBOUND_NOTICES)}` : "";
             }
-            if (ui.portalAccessListCard && company) {
-                ui.portalAccessListCard.classList.toggle("disabled", !companyHasFeature(company, COMPANY_FEATURE_KEYS.CUSTOMER_PORTAL));
-            }
-            if (company && !companyHasFeature(company, COMPANY_FEATURE_KEYS.CUSTOMER_PORTAL)) {
-                ui.portalAccessCount.textContent = "Feature off";
-                ui.portalAccessList.innerHTML = `<p class="empty">${esc(errorText || companyFeatureDisabledMessage(COMPANY_FEATURE_KEYS.CUSTOMER_PORTAL, company))}</p>`;
-                return;
-            }
+            if (ui.managePortalCompanyFeaturesBtn) ui.managePortalCompanyFeaturesBtn.hidden = !company || !currentUserIsSuperAdmin();
             const visibleAccess = company
                 ? portalAccessRecords.filter((entry) => entry.accountName === company)
                 : portalAccessRecords;
@@ -22037,7 +22055,7 @@
                     <div class="quick-main">
                         <strong>${esc(entry.email || entry.accountName)}</strong>
                         <div class="quick-meta">
-                            ${esc(entry.accountName)} | ${entry.isActive ? "Portal active" : "Portal disabled"}${entry.lastLoginAt ? ` | Last login ${esc(formatDate(entry.lastLoginAt))}` : " | No portal login yet"}
+                            ${esc(entry.accountName)} | ${!entry.isActive ? "User disabled" : entry.featureFlags[COMPANY_FEATURE_KEYS.CUSTOMER_PORTAL] ? "Sign-in enabled" : "Company portal off"}${entry.lastLoginAt ? ` | Last login ${esc(formatDate(entry.lastLoginAt))}` : " | No portal login yet"}
                         </div>
                         <div class="quick-meta">Access: ${esc(portalPermissionSummary(entry.portalPermissions || {}))}</div>
                     </div>
@@ -25212,6 +25230,8 @@
                     Status <span class="pill ${statusClass}">${esc(inboundStatusDisplayLabel(inbound.status))}</span>
                     | Ref ${esc(inbound.referenceNumber || "None")}
                     | Expected ${esc(inbound.expectedDate || "Not set")}
+                    ${inbound.deliveryPlan?.windowStart && inbound.deliveryPlan?.windowEnd ? ` | Requested window ${esc(inbound.deliveryPlan.windowStart)} to ${esc(inbound.deliveryPlan.windowEnd)} local` : ""}
+                    ${inbound.deliveryPlan?.totalPallets ? ` | Estimated pallets: ${esc(inbound.deliveryPlan.standardPallets || 0)} standard, ${esc(inbound.deliveryPlan.oversizePallets || 0)} oversize` : ""}
                     ${inbound.arrivedAt ? ` | Checked in ${esc(formatDate(inbound.arrivedAt))}` : ""}
                     ${inbound.receivedAt ? ` | Received ${esc(formatDate(inbound.receivedAt))}` : ""}
                     ${receiptPalletCount ? ` | Actual pallets ${esc(num(receiptPalletCount))}` : ""}
@@ -33640,6 +33660,8 @@
                 accountName,
                 email: norm(String(item?.email || "").toLowerCase()),
                 isActive: item?.isActive !== false,
+                featureFlags: item?.featureFlags || {},
+                portalPermissions: item?.portalPermissions || null,
                 lastLoginAt: typeof item?.lastLoginAt === "string" ? item.lastLoginAt : null,
                 createdAt: typeof item?.createdAt === "string" ? item.createdAt : new Date().toISOString(),
                 updatedAt: typeof item?.updatedAt === "string" ? item.updatedAt : new Date().toISOString()
@@ -33807,6 +33829,7 @@
                 fulfillmentLocationName: String(item.fulfillmentLocationName || item.fulfillment_location_name || "").trim(),
                 fulfillmentPartnerName: String(item.fulfillmentPartnerName || item.fulfillment_partner_name || "").trim(),
                 expectedDate: String(item.expectedDate || item.expected_date || "").trim(),
+                deliveryPlan: item.deliveryPlan || null,
                 arrivedAt: typeof item.arrivedAt === "string" ? item.arrivedAt : (typeof item.arrived_at === "string" ? item.arrived_at : null),
                 arrivedBy: String(item.arrivedBy || item.arrived_by || "").trim(),
                 arrivalNote: String(item.arrivalNote || item.arrival_note || "").trim(),

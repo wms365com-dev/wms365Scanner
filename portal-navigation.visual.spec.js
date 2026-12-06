@@ -212,6 +212,39 @@ test.afterAll(async () => {
     if (server) await new Promise((resolve) => server.close(resolve));
 });
 
+test("customer purchase orders show the pallet rule and do not submit without a delivery plan", async ({ page }) => {
+    let sent;
+    await page.route("**/api/portal/inbounds", async (route) => {
+        if (route.request().method() !== "POST") return route.fallback();
+        sent = route.request().postDataJSON();
+        await route.fulfill({ json: { inbound: { id: "test-planned", inboundCode: "TEST-PLANNED", status: "SUBMITTED",
+            ...sent, deliveryPlan: { ...sent.deliveryPlan, totalPallets: 5 } } } });
+    });
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.goto(`${baseUrl}/portal.html#inbound`);
+    await expect(page.locator("#inboundForm")).toBeVisible();
+    await expect(page.locator("#inboundPalletHint")).toContainText("40 x 48 x 55 inches");
+    const date = await page.locator("#inboundExpectedDate").getAttribute("min");
+    await page.locator("#inboundExpectedDate").fill(date);
+    await page.locator("#submitInboundBtn").click();
+    await expect(page.locator("#portalMessage")).toContainText("Enter a delivery window");
+    expect(sent).toBeUndefined();
+    await page.getByLabel("Delivery Window Start").fill("08:00");
+    await page.getByLabel("Delivery Window End").fill("10:00");
+    await page.locator("#submitInboundBtn").click();
+    await expect(page.locator("#portalMessage")).toContainText("Enter an estimated count");
+    expect(sent).toBeUndefined();
+    await page.getByLabel("Estimated Standard Pallets").fill("3");
+    await page.getByLabel("Estimated Oversize Pallets").fill("2");
+    await page.locator("#inboundReferenceNumber").fill("TEST-DELIVERY-PLAN");
+    await page.locator("#inboundContactName").fill("Receiving");
+    await page.locator("#inboundDocumentType").selectOption("SHIPMENT_PACKING_SLIP");
+    await page.locator("#inboundDocumentFiles").setInputFiles({ name: "test-slip.png", mimeType: "image/png", buffer: Buffer.from("fixture") });
+    await page.locator("#submitInboundBtn").click();
+    await expect(page.locator("#portalMessage")).toContainText("Submitted purchase order TEST-PLANNED");
+    expect(sent.deliveryPlan).toEqual({ windowStart: "08:00", windowEnd: "10:00", standardPallets: "3", oversizePallets: "2" });
+});
+
 test("desktop navigation opens the selected workspace and supports browser history", async ({ page }, testInfo) => {
     await page.setViewportSize({ width: 1440, height: 900 });
     await page.goto(`${baseUrl}/portal.html`);

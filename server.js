@@ -401,7 +401,7 @@ const DATABASE_HEALTH_TIMEOUT_MS = Math.max(1000, Number.parseInt(readEnv("DATAB
 const DATABASE_HEALTH_WATCHDOG_INTERVAL_MS = Math.max(10000, Number.parseInt(readEnv("DATABASE_HEALTH_WATCHDOG_INTERVAL_MS", "30000") || "30000", 10) || 30000);
 const DATABASE_HEALTH_WATCHDOG_FAILURE_LIMIT = Math.max(2, Number.parseInt(readEnv("DATABASE_HEALTH_WATCHDOG_FAILURE_LIMIT", "3") || "3", 10) || 3);
 const DATABASE_INITIALIZATION_LOCK_KEY = "wms365:database-initialization:v1";
-const DATABASE_SCHEMA_VERSION = "2026-12-03-portal-inbound-status-v1";
+const DATABASE_SCHEMA_VERSION = "2026-12-05-portal-inbound-delivery-plan-v1";
 const PORTAL_INBOUND_STATUS_VALUES = ["DRAFT", "SUBMITTED", "ARRIVED", "RECEIVED",
     "RECEIVED_PENDING_PUTAWAY", "PARTIALLY_PUTAWAY", "PUTAWAY_COMPLETE", "CANCELLED"];
 const PORTAL_INBOUND_STATUS_CHECK = "portal_inbounds_status_check";
@@ -475,6 +475,7 @@ const DATABASE_SCHEMA_REQUIRED_COLUMNS = Object.freeze([
     ["company_fulfillment_locations", "default_receiving_bin"],
     ["company_fulfillment_locations", "default_pickable_bin"],
     ["portal_inbounds", "receiving_draft"],
+    ["portal_inbounds", "delivery_plan"],
     ["portal_orders", "shipment_method"],
     ["portal_orders", "planned_carrier_name"],
     ["portal_orders", "planned_service_level"],
@@ -6098,7 +6099,8 @@ app.post("/api/admin/portal-access", async (req, res, next) => {
                     password ? `Portal password ${access.wasCreated ? "created" : "reset"} by warehouse admin.` : "Portal user details updated."
                 ].filter(Boolean).join(" ")
             );
-            return access;
+            const saved = await getPortalAccessById(client, access.id);
+            return { ...saved, wasCreated: access.wasCreated };
         });
 
         const welcomeEmail = {
@@ -9198,7 +9200,8 @@ async function applyPendingAdditiveMigrations(databasePool = pool) {
         ["company_fulfillment_locations", "default_pickable_bin", "text not null default ''"],
         ["portal_orders", "planned_carrier_name", "text not null default ''"],
         ["portal_orders", "planned_service_level", "text not null default ''"],
-        ["portal_inbounds", "receiving_draft", "jsonb"]
+        ["portal_inbounds", "receiving_draft", "jsonb"],
+        ["portal_inbounds", "delivery_plan", "jsonb"]
     ];
     for (const [table, column, definition] of additions) {
         if (existing.has(table) && !columns.has(`${table}.${column}`)) {
@@ -10613,6 +10616,7 @@ async function initializeDatabase() {
     `);
     await pool.query("create index if not exists idx_portal_inbound_followups_status on portal_inbound_followup_notifications (status, updated_at)");
     await pool.query("alter table portal_inbounds add column if not exists receiving_draft jsonb");
+    await pool.query("alter table portal_inbounds add column if not exists delivery_plan jsonb");
 
     await pool.query(`
         create table if not exists portal_inbound_lines (
@@ -19502,6 +19506,9 @@ async function savePortalAccess(client, { accessId, accountName, email, password
     const existingByEmail = await getPortalAccessByEmail(client, normalizedEmail);
     const existing = existingById || existingByEmail;
 
+    if ((accessId && !existingById) || (existing && normalizeText(existing.account_name) !== normalizedAccount)) {
+        throw httpError(409, "This portal user cannot be saved under the selected company.");
+    }
     if (!normalizedEmail) {
         throw httpError(400, "A valid user email address is required.");
     }
@@ -19531,13 +19538,12 @@ async function savePortalAccess(client, { accessId, accountName, email, password
             `
                 update portal_vendor_access
                 set
-                    account_name = $2,
                     email = $3,
                     password_hash = $4,
                     is_active = $5,
                     portal_permissions = coalesce($6::jsonb, portal_permissions),
                     updated_at = now()
-                where id = $1
+                where id = $1 and account_name = $2
                 returning *
             `,
             [
@@ -19550,6 +19556,7 @@ async function savePortalAccess(client, { accessId, accountName, email, password
             ]
         );
         const row = result.rows[0];
+        if (!row) throw httpError(409, "The portal user changed. Reload the company and try again.");
         row.wasCreated = false;
         return row;
     }
@@ -35566,8 +35573,9 @@ async function savePortalInboundForAccount(
 ) {
     const normalizedAccount = normalizeText(accountName);
     const inbound = sanitizePortalInboundInput(rawInbound, normalizedAccount);
+    const normalizedStatus = normalizePortalInboundStatus(status) === "DRAFT" ? "DRAFT" : "SUBMITTED";
 
-    if (!inbound.referenceNumber || !inbound.expectedDate || !inbound.contactName) {
+    if (!inbound.referenceNumber || (!inbound.expectedDate && (normalizedStatus !== "DRAFT" || !portalAccessId)) || !inbound.contactName) {
         throw httpError(400, "Reference number, expected date, and contact name are required.");
     }
     if (!inbound.lines.length) {
@@ -35581,14 +35589,13 @@ async function savePortalInboundForAccount(
         requiredLabel: "receiving warehouse"
     });
 
-    const normalizedStatus = normalizePortalInboundStatus(status) === "DRAFT" ? "DRAFT" : "SUBMITTED";
     const insertResult = await client.query(
         `
             insert into portal_inbounds (
                 account_name, portal_access_id, fulfillment_location_id, reference_number, carrier_name,
-                expected_date, contact_name, contact_phone, notes, created_by_email, status, submitted_at
+                expected_date, contact_name, contact_phone, notes, created_by_email, status, delivery_plan, submitted_at
             )
-            values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, case when $11 = 'SUBMITTED' then now() else null end)
+            values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12::jsonb, case when $11 = 'SUBMITTED' then now() else null end)
             returning id
         `,
         [
@@ -35597,12 +35604,13 @@ async function savePortalInboundForAccount(
             toPositiveInt(fulfillmentLocation.fulfillmentLocationId) || null,
             inbound.referenceNumber,
             inbound.carrierName,
-            inbound.expectedDate,
+            inbound.expectedDate || null,
             inbound.contactName,
             inbound.contactPhone,
             inbound.notes,
             normalizeEmail(creatorEmail || ""),
-            normalizedStatus
+            normalizedStatus,
+            inbound.deliveryPlan ? JSON.stringify(inbound.deliveryPlan) : null
         ]
     );
     const inboundId = insertResult.rows[0].id;
@@ -35659,6 +35667,7 @@ async function savePortalInbound(client, accessRow, rawInbound) {
             "Same-day inbound notices cannot be created. Please choose tomorrow or a future arrival date."
         );
     }
+    if (!saveAsDraft) normalizePortalInboundDeliveryPlan(rawInbound?.deliveryPlan, { required: true });
     const requiredDocuments = sanitizePortalOrderDocumentsInput(
         Array.isArray(rawInbound?.documents) ? rawInbound.documents : []
     );
@@ -35693,9 +35702,12 @@ async function updatePortalInboundDraftForAccount(client, accountName, inboundId
     for (const line of inbound.lines) await assertPortalInboundSkuAllowed(client, normalizedAccount, line.sku);
     const fulfillmentLocation = await resolvePortalFulfillmentLocation(client, normalizedAccount, inbound, { direction: "INBOUND", requiredLabel: "receiving warehouse" });
     if (toPositiveInt(current.fulfillmentLocationId) !== toPositiveInt(fulfillmentLocation.fulfillmentLocationId)) throw httpError(400, "The receiving warehouse cannot be changed after the purchase order is created.");
+    const deliveryPlan = Object.prototype.hasOwnProperty.call(rawInbound || {}, "deliveryPlan")
+        ? inbound.deliveryPlan : current.deliveryPlan;
     await client.query(`update portal_inbounds set reference_number=$2,carrier_name=$3,expected_date=$4,contact_name=$5,
-        contact_phone=$6,notes=$7,updated_at=now() where id=$1`,
-    [inboundId, inbound.referenceNumber, inbound.carrierName, inbound.expectedDate || null, inbound.contactName, inbound.contactPhone, inbound.notes]);
+        contact_phone=$6,notes=$7,delivery_plan=$8::jsonb,updated_at=now() where id=$1`,
+    [inboundId, inbound.referenceNumber, inbound.carrierName, inbound.expectedDate || null, inbound.contactName, inbound.contactPhone, inbound.notes,
+        deliveryPlan ? JSON.stringify(deliveryPlan) : null]);
     await client.query("delete from portal_inbound_lines where inbound_id=$1", [inboundId]);
     for (const [index, line] of inbound.lines.entries()) {
         await client.query("insert into portal_inbound_lines (inbound_id,line_number,sku,expected_quantity) values ($1,$2,$3,$4)", [inboundId, index + 1, line.sku, line.quantity]);
@@ -35719,6 +35731,9 @@ async function transitionPortalInboundCorrectionStatus(client, accountName, inbo
     if (nextStatus === "SUBMITTED") {
         const today = getTimeZoneDateKey(new Date(), PORTAL_INBOUND_FOLLOWUP_TIME_ZONE);
         if (!current.expectedDate || current.expectedDate <= today) throw httpError(400, "Choose tomorrow or a future arrival date before submitting.");
+        if (downloadPathPrefix === "/api/portal/inbound-documents") {
+            normalizePortalInboundDeliveryPlan(current.deliveryPlan, { required: true });
+        }
         if (!current.documents?.some((document) => [PORTAL_ORDER_DOCUMENT_CATEGORIES.SHIPMENT_BOL, PORTAL_ORDER_DOCUMENT_CATEGORIES.SHIPMENT_PACKING_SLIP].includes(document.documentCategory))) throw httpError(400, "Attach at least one BOL or packing slip before submitting this inbound.");
     }
     if (nextStatus === "DRAFT") {
@@ -44301,6 +44316,7 @@ function mapPortalInboundRow(row, lines = [], documents = [], downloadPathPrefix
         fulfillmentLocationName: row.fulfillment_location_name || "",
         fulfillmentPartnerName: row.fulfillment_partner_name || "",
         expectedDate: row.expected_date ? new Date(row.expected_date).toISOString().slice(0, 10) : "",
+        deliveryPlan: row.delivery_plan || null,
         arrivedAt: row.arrived_at ? new Date(row.arrived_at).toISOString() : null,
         arrivedBy: row.arrived_by || "",
         arrivalNote: row.arrival_note || "",
@@ -44361,6 +44377,39 @@ function mapPortalInboundLineRow(row) {
     };
 }
 
+function normalizePortalInboundDeliveryPlan(raw, { required = false } = {}) {
+    if (raw != null && (typeof raw !== "object" || Array.isArray(raw))) {
+        throw httpError(400, "Enter a delivery window and estimated pallet counts.");
+    }
+    const readTime = (value) => {
+        if (value == null || value === "") return "";
+        if (typeof value !== "string" || !/^(?:[01]\d|2[0-3]):[0-5]\d$/.test(value)) {
+            throw httpError(400, "Enter a valid delivery window start and end time.");
+        }
+        return value;
+    };
+    const readCount = (value) => {
+        if (value == null || value === "") return null;
+        if ((typeof value !== "number" && (typeof value !== "string" || !/^\d+$/.test(value)))
+            || !Number.isSafeInteger(Number(value)) || Number(value) < 0 || Number(value) > 9999) {
+            throw httpError(400, "Estimated pallet counts must be whole numbers from 0 to 9,999.");
+        }
+        return Number(value);
+    };
+    const windowStart = readTime(raw?.windowStart);
+    const windowEnd = readTime(raw?.windowEnd);
+    const standardPallets = readCount(raw?.standardPallets);
+    const oversizePallets = readCount(raw?.oversizePallets);
+    const totalPallets = (standardPallets || 0) + (oversizePallets || 0);
+    if (required && (!windowStart || !windowEnd)) throw httpError(400, "Enter both times for the delivery window before submitting.");
+    if (windowStart >= "15:00" || windowEnd > "15:00" || (windowStart && windowEnd && windowStart >= windowEnd)) {
+        throw httpError(400, "The delivery window must end by 3:00 PM warehouse local time and start before it ends.");
+    }
+    if (required && !totalPallets) throw httpError(400, "Enter an estimated count for at least one standard or oversize pallet.");
+    if (!windowStart && !windowEnd && standardPallets == null && oversizePallets == null) return null;
+    return { windowStart, windowEnd, standardPallets, oversizePallets, totalPallets };
+}
+
 function sanitizePortalInboundInput(inbound, accountName) {
     const lines = Array.isArray(inbound?.lines)
         ? inbound.lines.map((line) => ({
@@ -44376,6 +44425,7 @@ function sanitizePortalInboundInput(inbound, accountName) {
         referenceNumber: normalizeFreeText(inbound?.referenceNumber || inbound?.reference || inbound?.poNumber),
         carrierName: normalizeFreeText(inbound?.carrierName || inbound?.carrier),
         expectedDate: normalizeDateInput(inbound?.expectedDate),
+        deliveryPlan: normalizePortalInboundDeliveryPlan(inbound?.deliveryPlan),
         contactName: normalizeFreeText(inbound?.contactName),
         contactPhone: normalizeFreeText(inbound?.contactPhone),
         notes: normalizeFreeText(inbound?.notes),
@@ -48151,6 +48201,7 @@ module.exports = {
     buildPortalInboundPalletBillingRollups,
     buildPortalInboundInitialStorageBillingRollups,
     sanitizePortalInboundReceivingInput,
+    normalizePortalInboundDeliveryPlan,
     createPortalInboundBillingEvents,
     createPortalOrderBillingEvents,
     createInvoiceFromBillingEvents,
