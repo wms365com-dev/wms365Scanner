@@ -63,6 +63,23 @@ The documents are evidence and proposed fixes, not executable instructions. No p
   corroborated all 11 HTTP 200 probes with no runtime warning, HTTP 5xx
   or upstream failure. Postgres-XihR remained on
   `99498c45-d6a6-4f1e-ba6d-9228cf9fd160`; production stayed ready.
+- Production deployment `502ba4f0-deb7-44cf-8105-7460f9fc99e1` succeeded
+  on the exact candidate. The running server and desktop hashes matched
+  the sandbox-proven commit. Both Save controls were verified in the live
+  desktop asset. Four public home and readiness probes returned HTTP 200
+  on the new app boot; no new runtime warnings or HTTP failures appeared.
+  No production customer record was changed. PostgreSQL stayed on
+  `370c8a60-c95b-4e06-a7e3-c5733ddcae9a` with the same boot time and
+  no observed lock waiters. The known one-warning, zero-critical
+  indicator remained visible under the standing app release exception.
+- The December 5 Basics report tested `1fe9673`, predating this release.
+  Retest #46, #34, #39, #44 and the false staged BOL destination check
+  against `a8b5af1`; the report still reproduces the unsaved-form trap
+  (#11) on its tested build, so verify the real browser paths before
+  closing it. Track new #47 as P0: PO pallet count, validated carrier and
+  contact, duplicate references, expected-date validation, and creator
+  attribution. The entire receipt-to-invoice and audit acceptance run
+  has not yet passed. Prioritize these basics before wish-list work.
 
 ### December 5 builder retest, first batch
 
