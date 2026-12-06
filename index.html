@@ -7877,6 +7877,9 @@
                                 <span>Notes</span>
                                 <input id="warehouseInboundNotes" type="text" placeholder="Optional receiving notes">
                             </label>
+                            <div class="button-row span-2">
+                                <button class="btn secondary" id="saveWarehouseInboundHeaderBtn" type="button" hidden>Save Purchase Order Details</button>
+                            </div>
                         </form>
                     </div>
                     <div class="erp-lines-part">
@@ -9842,6 +9845,9 @@
                             <span>Country</span>
                             <input id="warehouseOrderShipToCountry" type="text" value="USA" placeholder="Required">
                         </label>
+                        <div class="button-row span-2">
+                            <button class="btn secondary" id="warehouseOrderSaveShipToBtn" type="button" hidden>Save Ship-To Correction</button>
+                        </div>
                         <label class="field span-2">
                             <span>Order Notes</span>
                             <input id="warehouseOrderNotes" type="text" placeholder="Optional shipping or handling notes">
@@ -11591,6 +11597,7 @@
         let activeSearchSubview = "menu";
         let activeActionSubview = "menu";
         let lastSingleSearch = null;
+        let inventorySearchRequest = 0;
         let lastMultiSearch = null;
         let currentSearchView = null;
         let activePartnerListType = "CUSTOMER";
@@ -11634,8 +11641,11 @@
         let warehouseSalesOrderFormBaseline = "";
         let currentOrderRoutingDraft = null;
         let currentOrderBolOrderId = "";
+        let currentOrderBolDetail = null;
+        let warehouseOrderShipToVersion = null;
         let productRecommendationRecords = [];
         let editingWarehouseInboundId = "";
+        let warehouseInboundEditVersion = null;
         let warehouseInboundFulfillmentLocationId = "";
         let warehouseDocumentPreviewObjectUrl = "";
         let inventoryWorksheetDraftCompany = "";
@@ -12518,6 +12528,7 @@
             addWarehouseOrderLineBtn: document.getElementById("addWarehouseOrderLineBtn"),
             resetWarehouseOrderBtn: document.getElementById("resetWarehouseOrderBtn"),
             saveWarehouseOrderDraftBtn: document.getElementById("saveWarehouseOrderDraftBtn"),
+            warehouseOrderSaveShipToBtn: document.getElementById("warehouseOrderSaveShipToBtn"),
             archiveWarehouseOrderBtn: document.getElementById("archiveWarehouseOrderBtn"),
             deleteWarehouseOrderBtn: document.getElementById("deleteWarehouseOrderBtn"),
             releaseWarehouseOrderBtn: document.getElementById("releaseWarehouseOrderBtn"),
@@ -12593,6 +12604,7 @@
             addWarehouseInboundLineBtn: document.getElementById("addWarehouseInboundLineBtn"),
             resetWarehouseInboundBtn: document.getElementById("resetWarehouseInboundBtn"),
             submitWarehouseInboundBtn: document.getElementById("submitWarehouseInboundBtn"),
+            saveWarehouseInboundHeaderBtn: document.getElementById("saveWarehouseInboundHeaderBtn"),
             cancelWarehouseInboundBtn: document.getElementById("cancelWarehouseInboundBtn"),
             purchaseOrderCommandNewBtn: document.getElementById("purchaseOrderCommandNewBtn"),
             purchaseOrderCommandPostBtn: document.getElementById("purchaseOrderCommandPostBtn"),
@@ -13462,6 +13474,7 @@
             ui.addWarehouseOrderLineBtn?.addEventListener("click", selectWarehouseSalesOrderItem);
             ui.resetWarehouseOrderBtn?.addEventListener("click", () => openNewSalesOrderDocument());
             ui.saveWarehouseOrderDraftBtn?.addEventListener("click", saveWarehouseSalesOrderDraft);
+            ui.warehouseOrderSaveShipToBtn?.addEventListener("click", saveWarehouseOrderShipToCorrection);
             ui.archiveWarehouseOrderBtn?.addEventListener("click", archiveWarehouseSalesOrderDraft);
             ui.deleteWarehouseOrderBtn?.addEventListener("click", deleteWarehouseSalesOrder);
             ui.releaseWarehouseOrderBtn?.addEventListener("click", releaseWarehouseSalesOrder);
@@ -13513,6 +13526,7 @@
             ui.addWarehouseInboundLineBtn?.addEventListener("click", selectWarehouseInboundItem);
             ui.resetWarehouseInboundBtn?.addEventListener("click", () => showPurchaseOrderDocument(null));
             ui.submitWarehouseInboundBtn?.addEventListener("click", submitWarehouseInbound);
+            ui.saveWarehouseInboundHeaderBtn?.addEventListener("click", saveWarehouseInboundHeader);
             ui.cancelWarehouseInboundBtn?.addEventListener("click", cancelCurrentWarehouseInbound);
             ui.purchaseOrderCommandNewBtn?.addEventListener("click", () => showPurchaseOrderDocument(null));
             ui.purchaseOrderCommandPostBtn?.addEventListener("click", submitWarehouseInbound);
@@ -15709,6 +15723,7 @@
         }
 
         function refreshCompanyScopedUi() {
+            inventorySearchRequest += 1;
             renderAll();
             renderPortalAccessList();
             renderIntegrationList();
@@ -17399,33 +17414,44 @@
         }
 
         async function performSingleSearch(rawValue, announce = true) {
+            const requestId = ++inventorySearchRequest;
+            const mode = searchMode;
             const query = norm(rawValue);
             const ownerFilter = getScopedCompanyValue(ui.searchAccount.value);
             if (!query) return showMessage(ui.searchMessage, "Enter a SKU, UPC, or location to search.", "error");
             try {
                 await syncServerState(true);
+                if (requestId !== inventorySearchRequest) return;
 
-                const matches = getScopedInventory(ownerFilter).filter((line) => searchMode === "sku"
+                const matches = getScopedInventory(ownerFilter).filter((line) => mode === "sku"
                     ? line.sku.includes(query) || (line.upc || "").includes(query)
                     : line.location.includes(query)
                 );
 
-                lastSingleSearch = { mode: searchMode, query, ownerFilter, matches };
+                lastSingleSearch = { mode, query, ownerFilter, matches };
                 lastMultiSearch = null;
-                currentSearchView = { kind: "single", mode: searchMode, query, ownerFilter };
-                renderSingleSearch(query, searchMode, matches);
-                if (announce) showMessage(ui.searchMessage, matches.length ? `Found ${num(matches.length)} matching line${matches.length === 1 ? "" : "s"}.` : `No matches found for ${query}.`, matches.length ? "success" : "info");
+                currentSearchView = { kind: "single", mode, query, ownerFilter, announce };
+                renderSingleSearch(query, mode, matches);
+                if (announce) announceSingleSearch(query, matches);
             } catch (error) {
-                showMessage(ui.searchMessage, error.message, "error");
+                if (requestId === inventorySearchRequest) showMessage(ui.searchMessage, error.message, "error");
             }
         }
 
+        function announceSingleSearch(query, matches) {
+            showMessage(ui.searchMessage, matches.length
+                ? `Found ${num(matches.length)} matching line${matches.length === 1 ? "" : "s"}.`
+                : `No matches found for ${query}.`, matches.length ? "success" : "info");
+        }
+
         async function performMultiSearch(rawValue, announce = true) {
+            const requestId = ++inventorySearchRequest;
             const terms = [...new Set(String(rawValue || "").split(/[\s,]+/).map(norm).filter(Boolean))];
             const ownerFilter = getScopedCompanyValue(ui.searchAccount.value);
             if (!terms.length) return showMessage(ui.searchMessage, "Enter at least one SKU or UPC for multi-search.", "error");
             try {
                 await syncServerState(true);
+                if (requestId !== inventorySearchRequest) return;
 
                 const groups = terms.map((term) => {
                     const matches = getScopedInventory(ownerFilter).filter((line) => line.sku.includes(term) || (line.upc || "").includes(term));
@@ -17441,7 +17467,7 @@
                     showMessage(ui.searchMessage, `Found results for ${num(found)} of ${num(groups.length)} requested item${groups.length === 1 ? "" : "s"}.`, found ? "success" : "info");
                 }
             } catch (error) {
-                showMessage(ui.searchMessage, error.message, "error");
+                if (requestId === inventorySearchRequest) showMessage(ui.searchMessage, error.message, "error");
             }
         }
 
@@ -23357,6 +23383,10 @@
                 button.disabled = !hasCompany || !featureEnabled || lockedOrder;
                 button.hidden = lockedOrder;
             });
+            if (ui.warehouseOrderSaveShipToBtn) {
+                ui.warehouseOrderSaveShipToBtn.hidden = !featureEnabled || !canCorrectWarehouseOrderShipTo(currentOrder);
+                ui.warehouseOrderSaveShipToBtn.disabled = ui.warehouseOrderSaveShipToBtn.hidden;
+            }
             [ui.addWarehouseOrderLineBtn, ui.salesOrderCommandAddLineBtn].filter(Boolean).forEach((button) => {
                 button.disabled = !featureEnabled || lockedOrder;
                 button.hidden = lockedOrder;
@@ -23871,6 +23901,9 @@
             ui.warehouseOrderShipmentMethod.value = normalizeShipmentMethod(order?.shipmentMethod || "LTL_FREIGHT");
             ui.warehouseOrderPlannedCarrierName.value = order?.plannedCarrierName || "";
             ui.warehouseOrderPlannedServiceLevel.value = order?.plannedServiceLevel || "";
+            warehouseOrderShipToVersion = order?.id && order.updatedAt
+                ? { id: String(order.id), accountName: order.accountName, updatedAt: order.updatedAt }
+                : null;
             const shipTo = getPortalOrderShipToFields(order);
             ui.warehouseOrderContactName.value = shipTo.contactName;
             ui.warehouseOrderContactPhone.value = shipTo.contactPhone;
@@ -23881,7 +23914,7 @@
             ui.warehouseOrderShipToCity.value = shipTo.city;
             ui.warehouseOrderShipToState.value = shipTo.state;
             ui.warehouseOrderShipToPostalCode.value = shipTo.postalCode;
-            ui.warehouseOrderShipToCountry.value = shipTo.country || "USA";
+            ui.warehouseOrderShipToCountry.value = shipTo.country || (order?.id ? "" : "USA");
             ui.warehouseOrderNotes.value = order?.orderNotes || "";
             ui.warehouseOrderRoutingEmail.value = order?.routingEmail || "";
             const palletTrackedLines = (order?.lines || []).filter((line) => Number(line?.quantity) > 0);
@@ -24143,9 +24176,55 @@
                     const response = await requestJson(`/api/admin/portal-orders/${editingWarehouseOrderId}/release`, {
                         method: "POST"
                     });
+                    const releasedOrder = sanitizePortalOrderRecord(response?.order);
                     await refreshPortalOrdersList(true);
-                    resetWarehouseSalesOrderForm();
+                    if (releasedOrder?.id) showSalesOrderDocument(releasedOrder, { scroll: false });
                     showMessage(ui.warehouseOrderMessage, `Released order ${response?.order?.orderCode || ""}.`, "success");
+                    return response;
+                });
+            } catch (error) {
+                showMessage(ui.warehouseOrderMessage, error.message, "error");
+                return null;
+            }
+        }
+
+        function canCorrectWarehouseOrderShipTo(order) {
+            return ["WAREHOUSE_ADMIN", "SUPER_ADMIN"].includes(norm(getCurrentAppUser()?.role))
+                && ["RELEASED", "STAGED"].includes(order?.status) && !order.shippedAt && !order.routedAt
+                && !order.routingAppointment && !order.warehouseAccessScoped;
+        }
+
+        async function saveWarehouseOrderShipToCorrection(context = null) {
+            const version = warehouseOrderShipToVersion;
+            const order = getPortalOrderById(editingWarehouseOrderId);
+            if (!version || version.id !== String(editingWarehouseOrderId) || !canCorrectWarehouseOrderShipTo(order)) {
+                return showMessage(ui.warehouseOrderMessage, "Open a released or staged order before correcting its destination.", "error");
+            }
+            const button = resolveActionButton(context, ui.warehouseOrderSaveShipToBtn);
+            const fields = ["Name", "Address1", "Address2", "City", "State", "PostalCode", "Country"];
+            const correction = Object.fromEntries(fields.map((field) =>
+                [`shipTo${field}`, String(ui[`warehouseOrderShipTo${field}`]?.value || "").trim()]));
+            if (!await confirmWarehouseAction({
+                title: `Save ship-to correction for ${order.orderCode}?`,
+                message: "Confirm this is the correct delivery address. The order status, quantities and reserved inventory will stay unchanged.",
+                confirmLabel: "Save Correction"
+            })) return null;
+            try {
+                return await runActionWithFeedback({
+                    button,
+                    busyLabel: "Saving...",
+                    messageElement: ui.warehouseOrderMessage,
+                    progressMessage: "Saving the corrected delivery address..."
+                }, async () => {
+                    const response = await requestJson(`/api/admin/portal-orders/${encodeURIComponent(version.id)}`, {
+                        method: "PUT",
+                        body: JSON.stringify({
+                            accountName: version.accountName,
+                            shipToCorrection: { ...correction, confirmed: true, expectedUpdatedAt: version.updatedAt }
+                        })
+                    });
+                    if (!response?.order?.id) throw new Error("The corrected order could not be loaded.");
+                    applyPortalOrderUpdate(response.order, "Delivery address saved. Order status and allocations were not changed.", ui.warehouseOrderMessage);
                     return response;
                 });
             } catch (error) {
@@ -24441,17 +24520,21 @@
             if (order?.status !== "STAGED") missing.push("Order must be staged");
             if (!String(order?.accountName || "").trim()) missing.push("Customer company");
             if (!String(order?.poNumber || order?.shippingReference || "").trim()) missing.push("PO number or shipping reference");
-            if (!String(order?.shipToName || "").trim()) missing.push("Ship-to company name");
-            if (!String(order?.shipToAddress1 || "").trim()) missing.push("Ship-to street address");
-            if (!String(order?.shipToCity || "").trim()) missing.push("Ship-to city");
-            if (!String(order?.shipToState || "").trim()) missing.push("Ship-to province/state");
-            if (!String(order?.shipToPostalCode || "").trim()) missing.push("Ship-to postal/ZIP code");
-            if (!String(order?.shipToCountry || "").trim()) missing.push("Ship-to country");
+            const destination = getPortalOrderShipToFields(order);
+            if (!destination.name.trim()) missing.push("Ship-to company name");
+            if (normalizeShipmentMethod(order?.shipmentMethod) !== "CUSTOMER_PICKUP") {
+                if (!destination.address1.trim()) missing.push("Ship-to street address");
+                if (!destination.city.trim()) missing.push("Ship-to city");
+                if (!destination.state.trim()) missing.push("Ship-to province/state");
+                if (!destination.postalCode.trim()) missing.push("Ship-to postal/ZIP code");
+                if (!destination.country.trim()) missing.push("Ship-to country");
+            }
             return missing;
         }
 
         function closeOrderBolModal() {
             currentOrderBolOrderId = "";
+            currentOrderBolDetail = null;
             ui.orderBolModal?.classList.add("hidden");
             ui.orderBolModal?.setAttribute("aria-hidden", "true");
             if (ui.orderBolShipmentFields) ui.orderBolShipmentFields.innerHTML = "";
@@ -24524,6 +24607,7 @@
             if (!orderId) return showMessage(ui.warehouseOrderMessage, "Open a staged sales order before generating its BOL.", "error");
             const actionButton = resolveActionButton(context || orderOrEvent, ui.generateWarehouseOrderBolBtn);
             currentOrderBolOrderId = String(orderId);
+            currentOrderBolDetail = null;
             ui.orderBolTitle.textContent = "Generate Bill of Lading";
             ui.orderBolMeta.textContent = "Loading the staged shipment details...";
             ui.orderBolRequirements.textContent = "Checking the freight shipment before the BOL is generated.";
@@ -24539,10 +24623,12 @@
                     progressMessage: "Checking the staged shipment and BOL details..."
                 }, async () => {
                     const order = await requestPortalOrderDetail(orderId);
+                    if (currentOrderBolOrderId !== String(orderId)) return null;
                     if (!order) throw new Error("That sales order could not be loaded.");
                     if (order.status !== "STAGED") throw new Error(`The BOL is available after the order is staged. ${order.orderCode || "This order"} is currently ${order.status}.`);
                     if (!order.warehouseShipments?.length) throw new Error("No warehouse shipment is assigned to this order yet.");
                     currentOrderBolOrderId = String(order.id);
+                    currentOrderBolDetail = order;
                     ui.orderBolTitle.textContent = `Generate BOL - ${order.orderCode}`;
                     ui.orderBolMeta.textContent = order.warehouseShipments.length > 1
                         ? `${order.warehouseShipments.length} warehouse shipments will produce separate BOL pages.`
@@ -24594,7 +24680,11 @@
         }
 
         async function saveAndGenerateWarehouseOrderBol(context = null) {
-            const order = getPortalOrderById(currentOrderBolOrderId);
+            const order = currentOrderBolDetail;
+            const orderId = currentOrderBolOrderId;
+            if (!order?.id || String(order.id) !== orderId) {
+                return showMessage(ui.orderBolMessage, "Wait for the shipment details to load before generating the BOL.", "error");
+            }
             const commonMissing = getOrderBolCommonMissing(order);
             const payload = collectOrderBolPayload();
             const missing = [...commonMissing, ...payload.missing];
@@ -24611,7 +24701,7 @@
                     scopeBusy: true,
                     scopeElement: ui.orderBolModal
                 }, async () => {
-                    const response = await requestJson(`/api/admin/portal-orders/${currentOrderBolOrderId}/bill-of-lading/prepare`, {
+                    const response = await requestJson(`/api/admin/portal-orders/${encodeURIComponent(orderId)}/bill-of-lading/prepare`, {
                         method: "POST",
                         body: JSON.stringify({ shipments: payload.shipments })
                     });
@@ -24619,9 +24709,8 @@
                         throw new Error(`The BOL still needs: ${(response?.readiness?.missingFields || []).join(", ")}.`);
                     }
                     applyPortalOrderUpdate(response.order, "BOL details saved.", ui.warehouseOrderMessage);
-                    const orderId = currentOrderBolOrderId;
                     const orderCode = response.order?.orderCode || order?.orderCode || "Sales Order";
-                    closeOrderBolModal();
+                    if (currentOrderBolOrderId === orderId) closeOrderBolModal();
                     await openWarehouseDocumentPreview({
                         url: `/api/admin/portal-orders/${orderId}/bill-of-lading.pdf`,
                         fileName: `${orderCode} - Bill of Lading.pdf`,
@@ -24823,6 +24912,8 @@
             const hasItemCatalog = itemCount > 0;
             const inboundStatus = norm(ui.warehouseInboundStatusChip?.textContent || "");
             const lockedInbound = !!editingWarehouseInboundId && inboundStatus !== "DRAFT";
+            const receiving = !!editingWarehouseInboundId && ["SUBMITTED", "ARRIVED"].includes(inboundStatus);
+            const canSaveHeader = receiving && featureEnabled && ["WAREHOUSE_ADMIN", "SUPER_ADMIN"].includes(norm(getCurrentAppUser()?.role));
             ui.warehouseInboundCompanyMeta.textContent = hasCompany
                 ? (featureEnabled
                     ? (hasItemCatalog
@@ -24838,8 +24929,14 @@
                     : "Only item masters saved for the active company can be selected.";
             }
             [ui.submitWarehouseInboundBtn, ui.purchaseOrderCommandPostBtn].filter(Boolean).forEach((button) => {
-                button.disabled = !hasCompany || !featureEnabled || !hasItemCatalog || lockedInbound;
+                button.disabled = !hasCompany || !featureEnabled || (!receiving && (!hasItemCatalog || lockedInbound));
+                button.hidden = lockedInbound && !receiving;
             });
+            if (ui.saveWarehouseInboundHeaderBtn) {
+                ui.saveWarehouseInboundHeaderBtn.hidden = !canSaveHeader;
+                ui.saveWarehouseInboundHeaderBtn.disabled = !canSaveHeader;
+            }
+            if (ui.warehouseInboundExpectedDate) ui.warehouseInboundExpectedDate.readOnly = inboundStatus === "ARRIVED";
             [ui.addWarehouseInboundLineBtn, ui.purchaseOrderCommandAddLineBtn].filter(Boolean).forEach((button) => {
                 button.disabled = !featureEnabled || lockedInbound;
             });
@@ -25418,6 +25515,9 @@
 
         function resetWarehouseInboundForm(inbound = null) {
             editingWarehouseInboundId = inbound?.id ? String(inbound.id) : "";
+            warehouseInboundEditVersion = inbound?.id && inbound.updatedAt ? {
+                id: String(inbound.id), accountName: inbound.accountName, updatedAt: inbound.updatedAt
+            } : null;
             if (inbound?.accountName && inbound.accountName !== getActiveCompany()) {
                 setActiveCompany(inbound.accountName, { force: true, rerender: false });
             }
@@ -25429,10 +25529,12 @@
                 applyStatusPillTone(ui.warehouseInboundStatusChip, inboundStatusPillClass(inbound?.status || "DRAFT"));
             }
             if (ui.submitWarehouseInboundBtn) {
-                ui.submitWarehouseInboundBtn.textContent = inbound ? "Save Purchase Order" : "Create Purchase Order";
+                ui.submitWarehouseInboundBtn.textContent = ["SUBMITTED", "ARRIVED"].includes(inbound?.status)
+                    ? "Save Receiving Entry" : (inbound ? "Save Purchase Order" : "Create Purchase Order");
             }
             if (ui.purchaseOrderCommandPostBtn) {
-                ui.purchaseOrderCommandPostBtn.textContent = inbound ? "Save" : "Post...";
+                ui.purchaseOrderCommandPostBtn.textContent = ["SUBMITTED", "ARRIVED"].includes(inbound?.status)
+                    ? "Save Receiving Entry" : (inbound ? "Save Purchase Order" : "Create Purchase Order");
             }
             warehouseInboundFulfillmentLocationId = inbound?.fulfillmentLocationId || getActiveWarehouseAssignment()?.fulfillmentLocationId || "";
             ui.warehouseInboundReferenceNumber.value = inbound?.referenceNumber || "";
@@ -25534,6 +25636,42 @@
             return payload;
         }
 
+        async function saveWarehouseInboundHeader(event) {
+            const version = warehouseInboundEditVersion;
+            if (!version || version.id !== String(editingWarehouseInboundId)) {
+                return showMessage(ui.warehouseInboundMessage, "Open the saved purchase order before changing its details.", "error");
+            }
+            const fields = ["ReferenceNumber", "CarrierName", "ExpectedDate", "ContactName", "ContactPhone", "Notes"];
+            const details = Object.fromEntries(fields.map((field) => [
+                field[0].toLowerCase() + field.slice(1), String(ui[`warehouseInbound${field}`]?.value || "").trim()
+            ]));
+            try {
+                await runActionWithFeedback({
+                    button: resolveActionButton(event, ui.saveWarehouseInboundHeaderBtn),
+                    busyLabel: "Saving...",
+                    messageElement: ui.warehouseInboundMessage,
+                    progressMessage: "Saving the purchase order details without receiving stock..."
+                }, async () => {
+                    const response = await requestJson(`/api/admin/portal-inbounds/${encodeURIComponent(version.id)}`, {
+                        method: "PUT",
+                        body: JSON.stringify({ accountName: version.accountName, headerCorrection: {
+                            ...details, expectedUpdatedAt: version.updatedAt
+                        } })
+                    });
+                    const saved = sanitizePortalInboundRecord(response?.inbound);
+                    if (!saved?.id) throw new Error("The corrected purchase order could not be loaded.");
+                    if (String(editingWarehouseInboundId) === version.id) {
+                        warehouseInboundEditVersion = { ...version, updatedAt: saved.updatedAt };
+                    }
+                    await refreshPortalInboundsList(true);
+                    showMessage(ui.warehouseInboundMessage, "Purchase order details saved. Inventory and receipt status were not changed.", "success");
+                    return response;
+                });
+            } catch (error) {
+                showMessage(ui.warehouseInboundMessage, error.message, "error");
+            }
+        }
+
         async function submitWarehouseInbound(event) {
             const company = getWarehouseInboundCompany();
             if (!company) {
@@ -25564,7 +25702,11 @@
                     });
                     await refreshPortalInboundsList(true);
                     const savedInbound = sanitizePortalInboundRecord(response?.inbound) || getPortalInboundRecordById(editingWarehouseInboundId);
-                    if (savedInbound) {
+                    if (receiving && savedInbound?.id === String(editingWarehouseInboundId)) {
+                        if (warehouseInboundEditVersion?.updatedAt === inbound.updatedAt) {
+                            warehouseInboundEditVersion = { ...warehouseInboundEditVersion, updatedAt: savedInbound.updatedAt };
+                        }
+                    } else if (savedInbound) {
                         resetWarehouseInboundForm(savedInbound);
                     } else {
                         resetWarehouseInboundForm();
@@ -28621,7 +28763,12 @@
                 const currentOrder = getPortalOrderById(orderId);
                 if (nextStatus === "CANCELLED") {
                     const orderLabel = currentOrder?.orderCode || orderId;
-                    if (!window.confirm(`Cancel order ${orderLabel}? The order number stays in WMS365 history, active warehouse work is closed, and the number will not be reused.`)) {
+                    if (!await confirmWarehouseAction({
+                        title: `Cancel ${orderLabel}`,
+                        message: "The order number stays in WMS365 history, active warehouse work is closed, and the number will not be reused.",
+                        confirmLabel: "Cancel Order",
+                        danger: true
+                    })) {
                         return;
                     }
                 }
@@ -33010,13 +33157,14 @@
             if (activeSection !== "search" || !currentSearchView) return;
 
             if (currentSearchView.kind === "single") {
-                const matches = filterInventoryByOwner(currentSearchView.ownerFilter).filter((line) => currentSearchView.mode === "sku"
+                const matches = getScopedInventory(currentSearchView.ownerFilter).filter((line) => currentSearchView.mode === "sku"
                     ? line.sku.includes(currentSearchView.query) || (line.upc || "").includes(currentSearchView.query)
                     : line.location.includes(currentSearchView.query)
                 );
                 lastSingleSearch = { mode: currentSearchView.mode, query: currentSearchView.query, ownerFilter: currentSearchView.ownerFilter, matches };
                 lastMultiSearch = null;
                 renderSingleSearch(currentSearchView.query, currentSearchView.mode, matches);
+                if (currentSearchView.announce) announceSingleSearch(currentSearchView.query, matches);
                 return;
             }
 

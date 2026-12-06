@@ -5658,6 +5658,9 @@ app.put("/api/admin/portal-orders/:id", async (req, res, next) => {
         const order = await withTransaction(async (client) => {
             await assertAppUserCompanyAccess(client, req.appUser, accountName);
             await assertCompanyFeatureEnabled(client, accountName, COMPANY_FEATURE_KEYS.ORDER_ENTRY);
+            if (Object.hasOwn(req.body || {}, "shipToCorrection")) {
+                return correctOpenWarehouseOrderShipTo(client, orderId, accountName, req.body.shipToCorrection, req.appUser);
+            }
             return saveWarehousePortalOrderDraft(client, accountName, req.body, orderId, req.appUser);
         });
         res.json({ success: true, order });
@@ -6028,6 +6031,9 @@ app.put("/api/admin/portal-inbounds/:id", async (req, res, next) => {
             }
             await assertAppUserCompanyAccess(client, req.appUser, currentInbound.accountName);
             await assertCompanyFeatureEnabled(client, currentInbound.accountName, COMPANY_FEATURE_KEYS.INBOUND_NOTICES);
+            if (Object.hasOwn(req.body || {}, "headerCorrection")) {
+                return correctOpenWarehouseInboundHeader(client, inboundId, accountName, req.body.headerCorrection, req.appUser);
+            }
             if (req.body?.receivingDraft) {
                 await assertAssignedMobileTaskForWorker(client, req, {
                     sourceType: "PORTAL_INBOUND", sourceId: inboundId,
@@ -23515,6 +23521,59 @@ async function saveWarehousePortalOrderDraft(client, accountName, rawOrder, orde
     });
 }
 
+async function correctOpenWarehouseOrderShipTo(client, orderId, accountName, input, appUser) {
+    if (!userHasPermission(appUser, RBAC_PERMISSIONS.WAREHOUSE_ADMIN)) {
+        throw httpError(403, "Warehouse admin access is required to correct the destination of a released order.");
+    }
+    const locked = await client.query("select updated_at from portal_orders where id=$1 and account_name=$2 for update", [orderId, accountName]);
+    if (locked.rowCount !== 1) throw httpError(404, "That sales order could not be found.");
+    const { fulfillmentLocationIds } = await assertAppUserCustomerWarehouseAccess(client, appUser, { accountName, orderId });
+    const order = await getPortalOrderById(client, orderId, accountName);
+    if (!order) throw httpError(404, "That sales order could not be found.");
+    if (scopePortalOrderToFulfillmentLocationIds(order, fulfillmentLocationIds || []).warehouseAccessScoped) {
+        throw httpError(403, "Changing this order's destination requires access to every shipment warehouse.");
+    }
+    if (!["RELEASED", "STAGED"].includes(order.status) || order.shippedAt) {
+        throw httpError(409, "Only an unshipped released or staged order can have its destination corrected here.");
+    }
+    if (order.routedAt || order.routingAppointment || order.shippedTrackingReference
+        || (order.warehouseShipments || []).some((shipment) => shipment.trackingReference || shipment.bolReference || shipment.status === "SHIPPED")
+        || (order.documents || []).some((document) => [
+            PORTAL_ORDER_DOCUMENT_CATEGORIES.SHIPPING_LABEL, PORTAL_ORDER_DOCUMENT_CATEGORIES.SHIPMENT_BOL
+        ].includes(document.documentCategory))) {
+        throw httpError(409, "This order already has routing, tracking, or a shipping document. Review those records before changing its destination.");
+    }
+    if (input?.confirmed !== true) throw httpError(400, "Confirm the corrected delivery address before saving.");
+    const expectedUpdatedAt = typeof input?.expectedUpdatedAt === "string" ? Date.parse(input.expectedUpdatedAt) : NaN;
+    if (expectedUpdatedAt !== new Date(locked.rows[0].updated_at).getTime()) {
+        throw httpError(409, "This sales order changed. Reload it and review the destination before saving again.");
+    }
+    const fields = ["shipToName", "shipToAddress1", "shipToAddress2", "shipToCity", "shipToState", "shipToPostalCode", "shipToCountry"];
+    if (!fields.every((field) => typeof input[field] === "string" && input[field].length <= 200)) {
+        throw httpError(400, "Review all destination fields. Each field must be 200 characters or fewer.");
+    }
+    const address = sanitizeShipToAddressValidationInput(Object.fromEntries(fields.map((field) => [field, input[field]])));
+    const errors = validateManualShipToAddressShape(address);
+    if (!address.shipToName) errors.unshift("Enter the ship-to company or receiver.");
+    if (errors.length) throw httpError(400, errors.join(" "));
+    const changedFields = fields.filter((field) => address[field] !== (order[field] || ""));
+    if (!changedFields.length) return order;
+    await client.query(
+        `update portal_orders set ship_to_name=$3, ship_to_address1=$4, ship_to_address2=$5, ship_to_city=$6,
+            ship_to_state=$7, ship_to_postal_code=$8, ship_to_country=$9,
+            ship_to_address_status='OVERRIDDEN', ship_to_address_provider='MANUAL', ship_to_address_place_id='',
+            ship_to_address_response_id='', ship_to_address_formatted='', ship_to_address_fingerprint=$10,
+            ship_to_address_verified_at=null, ship_to_address_override_reason='OTHER',
+            ship_to_address_override_note='Warehouse admin confirmed the corrected destination.',
+            ship_to_address_overridden_at=now(), ship_to_address_overridden_by=null, updated_at=now()
+         where id=$1 and account_name=$2`,
+        [orderId, accountName, ...fields.map((field) => address[field]), buildAddressFingerprint(address)]
+    );
+    const actor = appUser?.full_name || appUser?.email || "Warehouse";
+    await insertActivity(client, "order", `Corrected delivery address on ${order.orderCode}`, `${actor} | ${changedFields.join(", ")}`);
+    return getPortalOrderById(client, orderId, accountName);
+}
+
 function appendReturnReference(value) {
     const base = normalizeText(value || "").replace(/-R$/i, "");
     return `${base || "ORDER"}-R`;
@@ -34111,7 +34170,7 @@ function getPortalOrderBillOfLadingReadiness(order = {}) {
     if (status !== "STAGED") commonMissing.push(`Order status must be STAGED (current status: ${status || "UNKNOWN"})`);
     if (!normalizeText(order.accountName || order.account_name)) commonMissing.push("Customer company");
     if (!normalizeText(order.poNumber || order.po_number || order.shippingReference || order.shipping_reference)) commonMissing.push("PO number or shipping reference");
-    if (!normalizeFreeText(order.shipToName || order.ship_to_name)) commonMissing.push("Ship-to company name");
+    if (!normalizeFreeText(order.shipToName || order.ship_to_name) && !normalizeFreeText(order.contactName || order.contact_name)) commonMissing.push("Ship-to company name");
     if (normalizePortalShipmentMethod(order.shipmentMethod || order.shipment_method) !== PORTAL_ORDER_SHIPMENT_METHODS.CUSTOMER_PICKUP) {
         if (!normalizeFreeText(order.shipToAddress1 || order.ship_to_address1)) commonMissing.push("Ship-to street address");
         if (!normalizeFreeText(order.shipToCity || order.ship_to_city)) commonMissing.push("Ship-to city");
@@ -34198,7 +34257,7 @@ function buildPortalOrderBillOfLadingPage(order, shipment, rows, { pageNumber = 
         .filter(Boolean);
     if (!shipFromAddress.length && shipment.warehouseAddress) shipFromAddress.push(shipment.warehouseAddress);
     const shipToAddress = [
-        order.shipToName,
+        normalizeFreeText(order.shipToName) || normalizeFreeText(order.contactName),
         order.shipToAddress1,
         order.shipToAddress2,
         [order.shipToCity, order.shipToState, order.shipToPostalCode].filter(Boolean).join(", "),
@@ -36092,6 +36151,55 @@ async function saveWarehouseReceivingDraft(client, inboundId, accountName, inbou
     );
     if (saved.rowCount !== 1) throw httpError(409, "This purchase order is no longer open for receiving.");
     return getPortalInboundById(client, inboundId);
+}
+
+async function correctOpenWarehouseInboundHeader(client, inboundId, accountName, input, appUser) {
+    if (!userHasPermission(appUser, RBAC_PERMISSIONS.WAREHOUSE_ADMIN)) {
+        throw httpError(403, "Warehouse admin access is required to correct a submitted purchase order.");
+    }
+    const locked = await client.query(
+        "select status, fulfillment_location_id, updated_at, expected_date::text, received_at from portal_inbounds where id=$1 and account_name=$2 for update",
+        [inboundId, accountName]
+    );
+    if (locked.rowCount !== 1) throw httpError(404, "That purchase order could not be found.");
+    const current = locked.rows[0];
+    await assertAppUserFulfillmentLocationAccess(client, appUser, current.fulfillment_location_id);
+    if (!["SUBMITTED", "ARRIVED"].includes(current.status) || current.received_at) {
+        throw httpError(409, "Only submitted or checked-in purchases without a posted receipt can be corrected here.");
+    }
+    const expectedUpdatedAt = typeof input?.expectedUpdatedAt === "string" ? Date.parse(input.expectedUpdatedAt) : NaN;
+    if (expectedUpdatedAt !== new Date(current.updated_at).getTime()) {
+        throw httpError(409, "This purchase order changed. Reload it before saving again.");
+    }
+    const fields = ["referenceNumber", "carrierName", "expectedDate", "contactName", "contactPhone", "notes"];
+    if (!fields.every((field) => typeof input[field] === "string" && input[field].length <= (field === "notes" ? 1000 : 200))) {
+        throw httpError(400, "Review the purchase order details and shorten any fields that exceed their limit.");
+    }
+    const values = Object.fromEntries(fields.map((field) => [field, normalizeFreeText(input[field])]));
+    const date = normalizeDateInput(values.expectedDate);
+    const calendarDate = new Date(`${date}T00:00:00.000Z`);
+    if (!date || date !== values.expectedDate || !Number.isFinite(calendarDate.getTime())
+        || calendarDate.toISOString().slice(0, 10) !== date || !values.referenceNumber || !values.contactName) {
+        throw httpError(400, "PO reference, a valid expected date, and contact name are required.");
+    }
+    if (date !== current.expected_date) {
+        if (current.status === "ARRIVED") throw httpError(409, "The expected date cannot be changed after freight has checked in.");
+        const appointment = await client.query(
+            "select 1 from portal_delivery_appointments where inbound_id=$1 and status in ('REQUESTED','APPROVED') limit 1",
+            [inboundId]
+        );
+        if (appointment.rowCount) throw httpError(409, "Review the delivery appointment before changing its expected date.");
+    }
+    await client.query(
+        `update portal_inbounds set reference_number=$3, carrier_name=$4, expected_date=$5::date,
+            contact_name=$6, contact_phone=$7, notes=$8, updated_at=now()
+         where id=$1 and account_name=$2`,
+        [inboundId, accountName, ...fields.map((field) => values[field])]
+    );
+    const updated = await getPortalInboundById(client, inboundId);
+    const actor = appUser?.full_name || appUser?.email || "Warehouse";
+    await insertActivity(client, "receipt", `Corrected details on purchase order ${updated.inboundCode}`, actor);
+    return updated;
 }
 
 async function updateWarehousePortalInbound(client, inboundId, accountName, rawInbound, appUser = null) {

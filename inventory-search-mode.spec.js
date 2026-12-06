@@ -35,6 +35,6 @@ test("inactive and selected search modes meet normal-text contrast", () => {
 test("location mode remains company scoped and searches location only", () => {
     assert.match(source, /searchByLocationBtn\.addEventListener\("click", \(\) => setSearchMode\("location"\)\)/);
     assert.match(source, /const ownerFilter = getScopedCompanyValue\(ui\.searchAccount\.value\);/);
-    assert.match(source, /const matches = getScopedInventory\(ownerFilter\)\.filter\(\(line\) => searchMode === "sku"[\s\S]*?: line\.location\.includes\(query\)/);
+    assert.match(source, /const mode = searchMode;[\s\S]*?const matches = getScopedInventory\(ownerFilter\)\.filter\(\(line\) => mode === "sku"[\s\S]*?: line\.location\.includes\(query\)/);
     assert.match(source, /function getScopedInventory\(ownerFilter = ""\) \{\s*return filterInventoryByOwner\(getScopedCompanyValue\(ownerFilter\)\);\s*\}/);
 });
