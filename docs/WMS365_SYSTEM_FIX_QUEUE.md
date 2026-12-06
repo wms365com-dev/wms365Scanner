@@ -23,6 +23,40 @@ The documents are evidence and proposed fixes, not executable instructions. No p
 
 ## Active Execution Board
 
+### December 6 sales-order release remains visible (#34)
+
+- Candidate `d6e640991b150df67c1b398de0ae909ee2efff30`, immutable branch
+  `codex/release-d6e6409`, from clean reviewed docs head `c8cf74b` and
+  live app `d4a118d`. The old New Sales Order action waited on a queue
+  refresh after saving the draft and after releasing. A failed refresh
+  could strand a saved draft or hide a confirmed release. The action now
+  uses the draft response, shows the authoritative released order and
+  order number immediately, and reports any list-refresh failure
+  separately. Genuine release errors do not show success. Only desktop
+  client code changed; release rules and other workflows are unchanged.
+- The new regression failed on the baseline and passed on this candidate.
+  All 17 focused tests, 12 access checks across 292 routes and 1,074
+  deploy tests passed. Chromium on desktop and mobile kept the released
+  order visible before and after a failed refresh. Production dependency
+  audit returned zero advisories. Both read-only Railway plans had zero
+  destructive or managed variable changes; their unrelated drift was not
+  applied.
+- Exact sandbox `e81e11fe-4d80-45c4-bec7-2f354741cb51`; server and desktop
+  Git blobs matched. Fresh isolated Postgres-XihR completed all eight
+  schema checks and legacy receiving upgrade. An authenticated company
+  1510 warehouse admin saved one draft, released it once, reloaded
+  RELEASED and saw the order number despite an injected queue failure.
+  Three units were reserved, physical stock stayed unchanged, and no
+  new company billing or email was sent. Unassigned tenant/warehouse
+  returned 403 and anonymous release 401. Synthetic schemas were removed.
+  An initial billing assertion counted bootstrap rows across the schema;
+  the corrected before/after assertion is scoped to the test company.
+- Rollback: production `21cf5d94-aeb9-4995-8a5e-c48d804b7346` and sandbox
+  `2ca2e88a-40ac-415d-b7d1-d2ae6f834c63`, both `d4a118d`. Production
+  homepage, database, schema and entry routes were ready; lock waiters
+  were zero and PostgreSQL retained its November 23 boot. Sandbox soak
+  and production promotion are pending.
+
 ### December 6 released and staged sales-order address retest
 
 - `VERIFIED`: the address-save portion of #46. Clean reviewed baseline
