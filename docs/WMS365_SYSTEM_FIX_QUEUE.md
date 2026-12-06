@@ -23,6 +23,43 @@ The documents are evidence and proposed fixes, not executable instructions. No p
 
 ## Active Execution Board
 
+### December 6 warehouse sign-in: transaction-client query warning
+
+- Candidate `d4a118d27a5038fdac0fde9ae235eabeb11c1594`, immutable branch
+  `codex/release-d4a118d`. Started from clean, reviewed `750f401`; the
+  only committed differences from live app `8445bca` before this fix
+  were release notes. Independent #22/#35 receiving retest passed its
+  workflow on `8445bca` but a scratch warehouse sign-in reported a `pg`
+  deprecation for overlapping queries on one transaction client. The
+  trace reached `attachAppUserCompanyAssignments` through app login.
+  The repair sequences single-user assignment and company-scope reads
+  on their same connection, preserving roles, session rules, grant
+  sources, and isolation. No schema or warehouse workflow changed.
+- Local gates: 14 focused tests, 12 access checks across 292 routes,
+  1,072 deploy tests, and zero production npm dependency advisories.
+  Both Railway plans had no destructive or variable changes. Their
+  unrelated source and production build-command differences were not
+  applied. Railway's sandbox build ran the 1,072-test deploy gate.
+- Exact sandbox `2ca2e88a-40ac-415d-b7d1-d2ae6f834c63`, server and
+  desktop Git blobs matched. Fresh boot passed all eight schema
+  controls, and the legacy receiving schema upgraded and became ready.
+  Authenticated test-company `1510` warehouse-admin and warehouse-worker
+  runs had no `pg` warning. Wrong password returned 401, unassigned
+  company and warehouse returned 403, and inherited warehouse access
+  remained scoped. #22/#35 checked the filtered list, configured default
+  (2 units), typed per-line override (3), configured storage default (1),
+  and generated company default (1). Receipts remained pending putaway.
+  Wrong-warehouse and foreign-company bins returned 400/409 without
+  stock posting. Synthetic schemas were removed; no external effects.
+- Production rollback: app `48969c12-1b98-47c3-82a5-58b2c2e1c9ee`
+  (`8445bca`), the current healthy live artifact. Sandbox rollback:
+  `fa466717-9661-4bd9-b813-1fd04c5ec9c0` (same source). Production
+  readiness and schema were healthy, and there were no database lock
+  waiters. Postgres still reported the documented one warning and zero
+  criticals, with its November 23 boot unchanged.
+- Release evidence pending: minimum healthy soak, exact production
+  deployment ID, and post-promotion read-only checks.
+
 ### December 5 customer portal and PO delivery plan
 
 - Candidate `8445bca05cd04e1b0d163d445f16572de85f5702`, immutable
