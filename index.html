@@ -24183,8 +24183,10 @@
                         method: editingWarehouseOrderId ? "PUT" : "POST",
                         body: JSON.stringify(payload)
                     });
-                    await refreshPortalOrdersList(true);
-                    const savedOrder = getPortalOrderById(response?.order?.id || editingWarehouseOrderId) || sanitizePortalOrderRecord(response?.order);
+                    if (!options.deferQueueRefresh) await refreshPortalOrdersList(true);
+                    const savedOrder = options.deferQueueRefresh
+                        ? mergePortalOrderRecord(response?.order)
+                        : getPortalOrderById(response?.order?.id || editingWarehouseOrderId) || sanitizePortalOrderRecord(response?.order);
                     if (savedOrder) {
                         resetWarehouseSalesOrderForm(savedOrder);
                     }
@@ -24221,17 +24223,25 @@
                         const draftResponse = await saveWarehouseSalesOrderDraft({
                             useBusy: false,
                             showProgress: false,
-                            suppressSuccessMessage: true
+                            suppressSuccessMessage: true,
+                            deferQueueRefresh: true
                         });
                         if (!draftResponse || !editingWarehouseOrderId) return null;
                     }
-                    const response = await requestJson(`/api/admin/portal-orders/${editingWarehouseOrderId}/release`, {
+                    const orderId = String(editingWarehouseOrderId);
+                    const response = await requestJson(`/api/admin/portal-orders/${encodeURIComponent(orderId)}/release`, {
                         method: "POST"
                     });
                     const releasedOrder = sanitizePortalOrderRecord(response?.order);
-                    await refreshPortalOrdersList(true);
-                    if (releasedOrder?.id) showSalesOrderDocument(releasedOrder, { scroll: false });
-                    showMessage(ui.warehouseOrderMessage, `Released order ${response?.order?.orderCode || ""}.`, "success");
+                    if (String(releasedOrder?.id) !== orderId || releasedOrder.status !== "RELEASED") {
+                        throw new Error("The release could not be confirmed. Check the order status before trying again.");
+                    }
+                    mergePortalOrderRecord(releasedOrder);
+                    if (String(editingWarehouseOrderId) === orderId) showSalesOrderDocument(releasedOrder, { scroll: false });
+                    showMessage(ui.warehouseOrderMessage, `Released order ${releasedOrder.orderCode || orderId}.`, "success");
+                    void refreshPortalOrdersList(true).catch(() => {
+                        showMessage(ui.portalOrdersMessage, "The order was released, but the sales order list could not refresh.", "info");
+                    });
                     return response;
                 });
             } catch (error) {

@@ -99,6 +99,66 @@ test("a successful release shows the released record instead of resetting to a b
     assert.doesNotMatch(release, /resetWarehouseSalesOrderForm\(\)/);
 });
 
+function warehouseOrderReleaseFixture({ draft = false, rejectRelease = false } = {}) {
+    const calls = [];
+    const shown = [];
+    const messages = [];
+    const draftOrder = { id: "41", orderCode: "TEST-ORDER-41", accountName: "TEST COMPANY", status: "DRAFT" };
+    const released = { ...draftOrder, status: "RELEASED" };
+    let finishRefresh;
+    const refresh = new Promise((resolve, reject) => { finishRefresh = { resolve, reject }; });
+    const context = {
+        editingWarehouseOrderId: draft ? "" : "41",
+        ui: { warehouseOrderMessage: "form", portalOrdersMessage: "queue" },
+        HTMLElement: class {}, COMPANY_FEATURE_KEYS: { ORDER_ENTRY: "ORDER_ENTRY" },
+        getWarehouseSalesOrderCompany: () => "TEST COMPANY", companyHasFeature: () => true,
+        resolveActionButton: () => null, runActionWithFeedback: async (_, action) => action(),
+        collectWarehouseSalesOrderPayload: () => ({ accountName: "TEST COMPANY", fulfillmentLocationId: 1 }),
+        getCompanyOutboundFulfillmentAssignments: () => [{ fulfillmentLocationId: 1 }],
+        getPortalOrderById: () => null,
+        sanitizePortalOrderRecord: value => value,
+        mergePortalOrderRecord: value => value,
+        resetWarehouseSalesOrderForm: value => { context.editingWarehouseOrderId = value.id; },
+        showSalesOrderDocument: value => shown.push(value),
+        showMessage: (where, message, tone) => messages.push({ where, message, tone }),
+        refreshPortalOrdersList: () => { calls.push("refresh"); return refresh; },
+        requestJson: async url => {
+            calls.push(url);
+            if (url === "/api/admin/portal-orders") return { order: draftOrder };
+            if (rejectRelease) throw new Error("Release was rejected");
+            return { order: released };
+        }
+    };
+    const run = vm.runInNewContext(slice(desktop, "async function saveWarehouseSalesOrderDraft(", "function canCorrectWarehouseOrderShipTo(")
+        + "\nreleaseWarehouseSalesOrder", context);
+    return { run, calls, shown, messages, finishRefresh };
+}
+
+test("release from a new order keeps the confirmed order visible even if queue refresh fails", async () => {
+    const fixture = warehouseOrderReleaseFixture({ draft: true });
+    const pending = fixture.run();
+    await new Promise(resolve => setImmediate(resolve));
+    const alreadyShown = fixture.shown[0]?.orderCode;
+    // Complete the failed refresh even on a regression so the action cannot hang the test.
+    fixture.finishRefresh.reject(new Error("List refresh timed out"));
+    const response = await pending;
+    assert.equal(response?.order?.status, "RELEASED");
+    assert.equal(alreadyShown, "TEST-ORDER-41");
+    assert.deepEqual(fixture.calls, ["/api/admin/portal-orders", "/api/admin/portal-orders/41/release", "refresh"]);
+    assert.equal(fixture.shown[0]?.orderCode, "TEST-ORDER-41");
+    assert.ok(fixture.messages.some(x => x.where === "form" && x.tone === "success" && x.message.includes("TEST-ORDER-41")));
+    assert.ok(fixture.messages.some(x => x.where === "queue" && x.message.includes("refresh")));
+    assert.equal(fixture.messages.some(x => x.where === "form" && x.tone === "error"), false);
+});
+
+test("a rejected release never shows a released order or refreshes the queue", async () => {
+    const fixture = warehouseOrderReleaseFixture({ rejectRelease: true });
+    assert.equal(await fixture.run(), null);
+    assert.deepEqual(fixture.calls, ["/api/admin/portal-orders/41/release"]);
+    assert.deepEqual(fixture.shown, []);
+    assert.deepEqual(fixture.messages, [{ where: "form", message: "Release was rejected", tone: "error" }]);
+});
+
 test("inventory lookup ignores an older request that finishes after the current search", async () => {
     const pending = [];
     const counts = [];
