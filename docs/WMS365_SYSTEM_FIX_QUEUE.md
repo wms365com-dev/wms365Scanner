@@ -23,6 +23,57 @@ The documents are evidence and proposed fixes, not executable instructions. No p
 
 ## Active Execution Board
 
+### December 5 customer portal and PO delivery plan
+
+- Candidate `8445bca05cd04e1b0d163d445f16572de85f5702`, immutable
+  branch `codex/release-8445bca`. The portal-user editor previously
+  discarded saved permissions when loading an account and presented a
+  combined Orders checkbox even though the API enforced two permissions.
+  It now retains saved grants, shows company feature and user activation
+  separately, and lets an authorized admin manage Sales and Purchase
+  Order grants independently. Disabled users and disabled company
+  features remain enforced. Portal-user edits cannot change company
+  ownership. No customer accounts or credentials were changed live.
+- Customer PO submission requires a future delivery date, a valid
+  warehouse-local start and end time by 3 PM, at least one estimated
+  pallet, and the existing BOL/packing slip. Before submission, the
+  portal defines Standard as 40 x 48 x 55 inches and all other
+  dimensions as Oversize. Separate estimates persist across draft
+  save/reopen and are visible to the warehouse after submission.
+  Estimates do not create pallet labels, receipts, inventory or an
+  approved appointment. Existing submitted and warehouse-created POs
+  retain their prior rules. One nullable `portal_inbounds.delivery_plan`
+  field is added through the guarded startup migration; no backfill.
+- Exact sandbox `fa466717-9661-4bd9-b813-1fd04c5ec9c0`. In a disposable
+  schema on Postgres-XihR, a warehouse admin configured a user and an
+  actual customer login saved and released a sales order, submitted
+  POs directly and from a draft, and reloaded the same delivery window
+  and the same 3-standard / 2-oversize estimate as Warehouse. Missing
+  or invalid plan, past date, wrong warehouse, cross-company request,
+  inactive login and PO-only user attempting Sales Orders all failed
+  closed. No external side effects; schemas and fixtures removed.
+- 59 focused tests, 1,069 deployment tests, 292-route access audit,
+  11 Chromium portal scenarios, fresh boot and legacy receiving
+  upgrade passed. Authorized warehouse Save, allocation isolation,
+  staged BOL and repeat list counts passed on the same sandbox.
+  First candidate `25e3176` failed the rolling-schema test fixture and
+  was never promoted. The corrected fixture proves the upgrade adds
+  only the missing field and runs read-only when it already exists.
+  Both Railway plans had zero destruction and were not applied.
+- Read-only production aggregate: one portal-enabled company has no
+  active login. This release does not activate accounts or broaden
+  permissions. The reported specific production login was not
+  identified. Production rollback:
+  `3d93a464-efb5-417c-9827-1f8db56abfdd` (`5065d64`).
+- The sandbox soak passed December 6 UTC (December 5 Eastern, Codex):
+  31 successful ready probes from 04:09:14.462Z through 04:19:22.320Z
+  on one app boot at 04:08:07.469Z. Railway reported no sandbox runtime
+  warnings, HTTP 5xx, or upstream failure and no pending changes.
+  Postgres-XihR remained on `99498c45-d6a6-4f1e-ba6d-9228cf9fd160`.
+  Production preflight confirmed no inbound-table lock waiters and ready
+  app/schema. The existing Postgres indicator was one warning and zero
+  criticals, with no database restart.
+
 ### December 5 warehouse shipment to draft invoice
 
 - Stage 5 candidate `5065d64b5babbff6da12ff63d752d340ee02b50e`,
