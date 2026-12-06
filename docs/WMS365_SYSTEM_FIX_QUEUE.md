@@ -73,6 +73,14 @@ The documents are evidence and proposed fixes, not executable instructions. No p
   Production preflight confirmed no inbound-table lock waiters and ready
   app/schema. The existing Postgres indicator was one warning and zero
   criticals, with no database restart.
+- Production `48969c12-1b98-47c3-82a5-58b2c2e1c9ee` succeeded on
+  exact `8445bca`. Server, desktop and portal assets matched, public
+  portal returned HTTP 200 with the new fields, and three home/readiness
+  checks passed on boot 04:22:06.519Z. The delivery-plan field was
+  verified nullable JSONB, with no lock waiters. No new runtime warnings,
+  HTTP 5xx or upstream failures were observed. PostgreSQL stayed on
+  `370c8a60-c95b-4e06-a7e3-c5733ddcae9a` with its November 23 boot.
+  No live sign-in test, order, account setting, or external send.
 
 ### December 5 warehouse shipment to draft invoice
 
