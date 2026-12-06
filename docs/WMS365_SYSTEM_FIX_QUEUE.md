@@ -23,6 +23,42 @@ The documents are evidence and proposed fixes, not executable instructions. No p
 
 ## Active Execution Board
 
+### December 6 shipment confirmation recipient retry hold
+
+- Candidate `4c2d39509b3d359655a20718356f91e671647a15`, immutable branch
+  `codex/release-4c2d395`, from clean reviewed `65e6bc5`. The candidate
+  also carries the previously sandbox-proven Sales Order change below.
+  The production rejection was the Resend BCC validation class, not a
+  PostgreSQL or site-readiness failure. [Resend errors](https://resend.com/docs/api-reference/errors)
+  distinguishes invalid request fields from temporary service and rate
+  failures. The fix redacts permanent shipment recipient validation errors,
+  leaves the notification FAILED and visible, and stops automatic retries
+  of both the new review state and matching historical rejections. It
+  preserves transient retries, account opt-outs, audited attempts, and
+  recipient selection and addressing. No migration or contact rewrite.
+- 11 focused tests, 12 access checks across 292 routes, and all 1,078
+  deploy tests passed. The Railway plans had zero destructive or managed
+  variable changes; the unrelated plan differences were not applied.
+- Exact sandbox `c527239f-cd0c-4794-b16f-efc7b6ee46b0`; server and desktop
+  Git blobs matched. Fresh Postgres-XihR passed all eight schema controls
+  and the legacy receiving upgrade. The exact queue logic used an in-memory
+  fake provider against a disposable schema. A permanent rejection was
+  FAILED with no retry; historical and held rows were not claimed; a
+  temporary 429 kept its bounded retry. A company 1510 warehouse admin
+  saw the failure through the real alert endpoint, with another warehouse
+  excluded, an unassigned company denied 403 and anonymous denied 401.
+  The unchanged opt-out trigger kept the opt-out fixture SKIPPED. The
+  adjacent authenticated Sales Order release also passed on this exact
+  build. Both scratch schemas were removed; no external effects.
+- Named rollback: sandbox `e81e11fe-4d80-45c4-bec7-2f354741cb51`, production
+  `21cf5d94-aeb9-4995-8a5e-c48d804b7346`. Production home and database,
+  schema and route readiness passed. A matching recipient rejection was
+  also observed on the existing production build during this heartbeat.
+  The guard does not correct recipient lists. Verify approved recipients
+  separately before retrying any live confirmation. No email was retried
+  and no production deployment or customer data changed. The sandbox
+  soak is still in progress.
+
 ### December 6 sales-order release remains visible (#34)
 
 - Candidate `d6e640991b150df67c1b398de0ae909ee2efff30`, immutable branch
