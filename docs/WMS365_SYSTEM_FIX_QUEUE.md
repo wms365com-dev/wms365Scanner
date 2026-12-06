@@ -23,6 +23,76 @@ The documents are evidence and proposed fixes, not executable instructions. No p
 
 ## Active Execution Board
 
+### December 5 warehouse shipment to draft invoice
+
+- Stage 5 candidate `5065d64b5babbff6da12ff63d752d340ee02b50e`,
+  immutable branch `codex/release-5065d64`. Shipment closeout posts
+  operational charges using enabled positive company fees and actual
+  shipped quantities. A missing rate leaves shipment completion valid
+  but shows a billing exception; it does not post an unrated charge.
+- Finance can approve pending charges in place without a full Finance
+  reload, then generate a draft invoice from the selected charges.
+  Company scope, locked selection, and replay protections preserve
+  event-to-invoice links. Existing invoice numbers are never changed:
+  the counter catches up within its own prefix only when a collision is
+  detected. The normal path uses the existing unique index. No schema
+  or autonomous invoice/email delivery changes.
+- The first sandbox run proved the charges but caught an invoice
+  numbering collision on seeded `INV-000001`; it was not promoted.
+  Corrected exact sandbox deployment `8d38d6fb-cd1b-4a26-ac7d-3edb6a54eeda`
+  shipped a warehouse order in an isolated schema for company 1510,
+  generated two rated lines, approved them as Accounting, and created
+  exactly one draft. A concurrent invoice request returned 409. A stale
+  event selection, unassigned Finance user, wrong warehouse and
+  warehouse-only invoice attempt were rejected. Shipment replay
+  duplicated neither charges nor stock deduction. No-rate shipment
+  posted no charge; no external effects occurred; the schema was removed.
+- Local checks: 51 focused billing/closeout tests, 37 independent core
+  regressions, 292-route access audit, fresh database and legacy
+  receiving compatibility, and 1,066 deployment tests passed. Railway
+  build: 1,063 passed, 3 skipped, 0 failed. Chromium passed Finance,
+  three warehouse visual, and ten portal navigation tests. Config plans had zero
+  destruction and were not applied. Named app rollback in production:
+  `bf44c224-88c8-4845-95cd-56d0da48b145` (`2790574`).
+- Production aggregate preflight: of 42 recent warehouse shipments,
+  2 already had positive outbound charges. The other 40 had no enabled
+  positive core outbound rate; none were rerated or backfilled. Actual
+  customer rates, retroactive billing and sending require separate review.
+  A read-only check confirmed the production invoice counter also
+  pointed at an occupied number; it was not changed.
+- Sandbox soak passed December 6 UTC (December 5 Eastern, Codex):
+  31 successful probes from 03:28:51.713Z through 03:39:01.855Z
+  on boot 03:27:45.315Z. Railway showed one startup, no runtime warnings,
+  HTTP 5xx, upstream failures or pending changes. Postgres-XihR stayed
+  on `99498c45-d6a6-4f1e-ba6d-9228cf9fd160`. Production preflight
+  confirmed current app readiness and rollback; existing Postgres
+  indicator remained one warning and zero criticals, with no lock waiters.
+
+### December 5 core warehouse reliability and performance
+
+- On the exact invoice candidate, authenticated Sales Order and
+  Purchase Order lists returned stable counts across three reads.
+  Sandbox elapsed time (median/max): sales list 67/69 ms, PO list
+  32/44 ms, the inventory bootstrap 50/130 ms; Sales Order detail
+  42.7/80.5 ms (six reads). These are small-fixture API samples, not
+  browser or production-scale timing guarantees.
+- Released and staged Sales Order edits preserved allocations; submitted
+  and checked-in Purchase Order details saved without posting receipts.
+  Staged freight BOL still generated. The Inventory Move verifier proved
+  hold stock stays non-pickable, cross-warehouse moves fail, and replay
+  does not move stock twice. The rollback-only platform verification
+  also shipped single/split allocations, completed receiving and putaway,
+  and posted a cycle count. All changes were fixture-only.
+- The inventory screen's shared state call returned 171,892 decoded
+  bytes in the small sandbox run; it reads inventory, company setup,
+  tasks and billing together. Prioritize a scoped inventory/read-model
+  load before broad caching. Production catalog estimates do not justify
+  disruptive maintenance of the core order/inventory tables. Never use
+  persistent cached counts for live allocations, order state or billing.
+- The desktop HTML carries roughly 1.7 MB of inline JavaScript and CSS
+  before compression. Separate versioned static assets can be cached
+  independently of the authenticated HTML and operational API data.
+
 ### December 5 builder work file: BOL shipment type
 
 - Source: `builder-work-file-2026-12-05.md`, tested against `a8b5af1`.
