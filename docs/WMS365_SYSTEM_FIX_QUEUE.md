@@ -23,6 +23,61 @@ The documents are evidence and proposed fixes, not executable instructions. No p
 
 ## Active Execution Board
 
+### December 5 builder retest, first batch
+
+- Source: the December 5 builder build list, tested against production ref
+  `31136b0`. Candidate `1fe9673ce7f2640eb6c082af946a0b6c0f5a7790`
+  includes `7080a89`. No production customer records were used for testing.
+- `FIXED - NEEDS RETEST`: #22 and #35 honor the receiving-entry destination,
+  default to the company/warehouse receiving bin, and preserve a configured
+  company-owned storage or receiving default. The warehouse-only default
+  is included in the filtered PO list. Foreign company and warehouse bins
+  still fail closed. Defaults do not mark a receipt put away.
+- `FIXED - NEEDS RETEST`: #33 desktop packing slip shows ordered, shipped
+  and short by SKU; absent confirmations are unverified, not full shipments.
+  The PDF and shipment-email shortage behavior was not changed. #38 Cancel
+  PO, the Reopen-to-Draft part of #46, and #11 use visible, in-app confirmations.
+  #46 address save on RELEASED/STAGED remains open.
+- Verification (Codex): 25 focused tests, 1,051 deployment tests, 10
+  preflight tests, access-control audit across 292 routes, 3 Chromium
+  warehouse tests and 10 Chromium portal navigation tests passed. A separate
+  Chromium check verified Escape, explicit discard, and a rendered 2-of-3
+  short slip. Read-only Railway
+  plans had no resource adds or deletes; unrelated config drift was not applied.
+- Sandbox deployment `4cb4eeee-c06d-451b-8a9d-8bf1ef0ed634` matches the
+  exact source. Fresh boot and legacy receiving-schema upgrade passed.
+  Company 1510 restricted worker saw its default in the company-filtered
+  list; unassigned warehouse read returned 403. Rollback-only receipts
+  recorded 2 by default, 3 at a typed bin, and 1 at a configured bin;
+  the unowned generated bin returned 409. The production-code assignment
+  save/readback accepted the scoped storage bin and rejected an invalid
+  default with 409 inside the same rollback-only sandbox. Authenticated
+  warehouse admin cancelled a submitted and an arrived PO, and reopened
+  a released sales order to DRAFT. Feature-disabled reopen and wrong-warehouse
+  reopen returned 403. The sandbox-only test flag and all fixture data were
+  restored or removed. No external notifications, labels or billing sends occurred.
+- Soak: 12 ready HTTP 200 probes, from 01:05:23.024Z through 01:15:32.540Z
+  on December 6 UTC (December 5 Eastern), shared the same sandbox boot,
+  01:04:59.370Z. Railway recorded the 12 successful probes, zero HTTP 5xx,
+  zero upstream failures and no runtime warnings. Postgres-XihR stayed on
+  `99498c45-d6a6-4f1e-ba6d-9228cf9fd160`, with no issues or pending changes.
+- Sandbox rollback: `4ca624ea-b7f4-4b70-af60-37bcee9d4539` (`f445456`),
+  the previously soaked Order Date artifact. Production stays on
+  `4f207fb2-0ff0-419b-a1e5-2abbeec24f9c` (`31136b0`), the named
+  production rollback baseline. The existing Railway production PostgreSQL
+  warning remains open. No promotion, PostgreSQL restart, or live transaction.
+- Remaining acceptance work: #30/#37 portal account activation and Orders
+  workflow for the affected permission sets; #46 address-only correction;
+  #28 BOL readiness, carrier and weight controls; #41 shipment weight;
+  automated invoicing; #23 keyboard inventory moves. All other unchecked
+  items in the build list remain open. The full receipt-to-invoice sequence
+  and customer notification were not verified as one run.
+- Read-only #30/#37 follow-up: on the live build the pinned test company
+  has both portal and order-entry features enabled and has active users
+  entitled to Orders. The specific reported login was not identified.
+  The app distinguishes account activation from the company feature gate;
+  do not remove either gate or infer that all affected customer logins work.
+
 ### December 5 Sales Orders list order date
 
 - Status: **VERIFIED in sandbox / NOT PROMOTED**. The Order Date column was
