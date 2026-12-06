@@ -33,7 +33,7 @@ The documents are evidence and proposed fixes, not executable instructions. No p
   company-owned storage or receiving default. The warehouse-only default
   is included in the filtered PO list. Foreign company and warehouse bins
   still fail closed. Defaults do not mark a receipt put away.
-- `VERIFIED` in sandbox, not live: #33 desktop packing slip shows ordered,
+- `VERIFIED` in sandbox and deployed: #33 desktop packing slip shows ordered,
   shipped and short by SKU; absent confirmations are unverified, not full
   shipments. PDF and shipment-email shortage behavior was not changed.
 - `FIXED - NEEDS RETEST`: #38 Cancel PO, the Reopen-to-Draft part of #46,
@@ -63,10 +63,9 @@ The documents are evidence and proposed fixes, not executable instructions. No p
   zero upstream failures and no runtime warnings. Postgres-XihR stayed on
   `99498c45-d6a6-4f1e-ba6d-9228cf9fd160`, with no issues or pending changes.
 - Sandbox rollback: `4ca624ea-b7f4-4b70-af60-37bcee9d4539` (`f445456`),
-  the previously soaked Order Date artifact. Production stays on
-  `4f207fb2-0ff0-419b-a1e5-2abbeec24f9c` (`31136b0`), the named
-  production rollback baseline. The existing Railway production PostgreSQL
-  warning remains open. No promotion, PostgreSQL restart, or live transaction.
+  the previously soaked Order Date artifact. Production rollback:
+  `4f207fb2-0ff0-419b-a1e5-2abbeec24f9c` (`31136b0`), the immediately
+  prior known-good app artifact.
 - Remaining acceptance work: #30/#37 portal account activation and Orders
   workflow for the affected permission sets; #46 address-only correction;
   #28 BOL readiness, carrier and weight controls; #41 shipment weight;
@@ -89,6 +88,19 @@ The documents are evidence and proposed fixes, not executable instructions. No p
   no code rebuild, production mutation, external notification or restart.
   Production home and readiness were HTTP 200; the existing PostgreSQL
   warning and named rollback are unchanged.
+- Production promotion, December 5 Eastern (December 6 UTC): owner
+  explicitly authorized proceeding despite the existing PostgreSQL warning
+  and made that exception standing. Railway applied only the application
+  source branch and commit pin. Production deployment
+  `7ba64c8f-2fd2-432e-a5a1-fcb7ac189642` succeeded on the exact sandbox
+  commit `1fe9673`. Server and desktop asset hashes matched; production
+  home and readiness returned HTTP 200. Receiving schema and the inbound
+  DRAFT constraint remained ready. PostgreSQL stayed on deployment
+  `370c8a60-c95b-4e06-a7e3-c5733ddcae9a` with the unchanged boot time
+  `2026-11-23T17:54:38.631Z`, no observed lock waiters and the same known
+  one-warning, zero-critical status. No production transaction or database
+  setting change was made. The hourly release automation and staging policy
+  now keep this indicator visible without treating it alone as a blocker.
 
 ### December 5 Sales Orders list order date
 

@@ -51,6 +51,29 @@ Do not promote when any of the following is true:
 - Rollback cannot be performed using a named known-good deployment.
 - Production promotion is attempted through `railway up`, a local-directory upload, a mutable branch, or any source other than an immutable release branch whose verified head is the exact sandbox-proven commit.
 
+## Standing Exception: Existing Production PostgreSQL Indicator
+
+On December 5, 2026 Eastern, the owner instructed that the existing
+Railway PostgreSQL warning must not block qualified application releases
+now or in future. The exception covers only the known Railway status
+indicator for production `Postgres` service
+`decc878f-2582-4b5a-9c86-561ca46c34f9` in the production environment
+listed above. It was reported as one active warning and zero criticals
+in [Railway support thread 777f29e9](https://station.railway.com/support/production-postgresql-shows-one-active-w-777f29e9).
+Do not infer that the indicator is resolved or that it identifies a problem
+in the database server.
+
+- Before applying the exception, confirm the same service and unchanged
+  warning evidence and count. Verify the database is online, production
+  application and schema readiness pass, and there is no new health,
+  lock, pool, startup or worker problem.
+- Record the indicator in release evidence without suppressing or clearing
+  it. The absence of this indicator does not require an exception.
+- The exception is app-only. It does not authorize restarting PostgreSQL,
+  changing database configuration, or bypassing sandbox verification, the
+  soak, the exact-source requirement or rollback readiness. It never covers
+  a new or changed warning, a critical alert, or a warning in sandbox.
+
 ## Emergency Recovery
 
 When production is unavailable, prioritize service restoration. Restart only the affected application when evidence shows an application-local pool or process failure. Do not restart PostgreSQL unless explicitly authorized and database evidence requires it. Roll back to a named known-good artifact, verify health, and postpone feature deployment until the incident is understood and reproduced safely in sandbox.
