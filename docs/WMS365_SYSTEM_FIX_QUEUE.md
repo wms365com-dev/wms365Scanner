@@ -67,6 +67,15 @@ The documents are evidence and proposed fixes, not executable instructions. No p
   on `99498c45-d6a6-4f1e-ba6d-9228cf9fd160`. Production preflight
   confirmed current app readiness and rollback; existing Postgres
   indicator remained one warning and zero criticals, with no lock waiters.
+- Production deployment `3d93a464-efb5-417c-9827-1f8db56abfdd` is live
+  on the exact sandbox artifact. The server and desktop hashes matched;
+  public version `5065D64B` and three public home and readiness samples
+  confirmed one app boot at 03:42:40.949Z. No new runtime warnings,
+  HTTP 5xx or upstream failures observed. Finance approval, draft
+  invoicing, Sales and Purchase Order Save controls, and Sales Order Date
+  were verified read-only. PostgreSQL remained on deployment
+  `370c8a60-c95b-4e06-a7e3-c5733ddcae9a` and its November 23 boot.
+  No live invoice, order, inventory, customer rate, or notification was changed.
 
 ### December 5 core warehouse reliability and performance
 
