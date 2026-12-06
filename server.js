@@ -276,6 +276,9 @@ const PORTAL_ORDER_RELEASE_AUTO_PRINT_MAX_ATTEMPTS = 10;
 const PORTAL_ORDER_SHIPMENT_EMAIL_SCHEDULER_INTERVAL_MS = 60 * 1000;
 const PORTAL_ORDER_SHIPMENT_EMAIL_RETRY_DELAY_MS = Math.max(60 * 1000, Number.parseInt(readEnv("PORTAL_ORDER_SHIPMENT_EMAIL_RETRY_DELAY_MS", "300000") || "300000", 10) || 300000);
 const PORTAL_ORDER_SHIPMENT_EMAIL_MAX_ATTEMPTS = Math.max(1, Number.parseInt(readEnv("PORTAL_ORDER_SHIPMENT_EMAIL_MAX_ATTEMPTS", "8") || "8", 10) || 8);
+const SHIPMENT_EMAIL_RECIPIENT_REVIEW_CODE = "SHIPMENT_EMAIL_RECIPIENT_REVIEW";
+const SHIPMENT_EMAIL_RECIPIENT_REVIEW_MESSAGE = "Shipment confirmation recipients need review before retrying.";
+const RESEND_RECIPIENT_FIELD_REJECTION = /^Resend email failed: Invalid [`'"]?(to|cc|bcc)[`'"]? field([.: ]|$)/i;
 const PORTAL_INBOUND_FOLLOWUP_EMAIL_SCHEDULER_INTERVAL_MS = 60 * 60 * 1000;
 const PORTAL_INBOUND_FOLLOWUP_TIME_ZONE = "America/New_York";
 const ORDER_ROUTING_READINESS_SCHEDULER_INTERVAL_MS = 30 * 60 * 1000;
@@ -24569,6 +24572,13 @@ async function sendEmailViaResend(mailOptions) {
     const result = await parseEmailApiResponse(response);
     if (!response.ok) {
         const message = result?.message || result?.error || result?.raw || response.statusText || "Resend email request failed.";
+        if ([400, 422].includes(response.status)
+            && getEmailLogContext(mailOptions).sourceType === "SHIPMENT_CONFIRMATION"
+            && RESEND_RECIPIENT_FIELD_REJECTION.test(`Resend email failed: ${message}`)) {
+            const error = httpError(400, SHIPMENT_EMAIL_RECIPIENT_REVIEW_MESSAGE);
+            error.code = SHIPMENT_EMAIL_RECIPIENT_REVIEW_CODE;
+            throw error;
+        }
         throw httpError(response.status >= 400 && response.status < 500 ? 400 : 502, `Resend email failed: ${message}`);
     }
     return buildEmailSendResult("RESEND", {
@@ -32063,11 +32073,14 @@ async function processScheduledPortalShipmentConfirmationEmail(orderId) {
                         shipment_email_status = 'FAILED'
                         and coalesce(shipment_email_scheduled_at, updated_at) <= now()
                         and coalesce(shipment_email_attempts, 0) < $2
+                        and coalesce(shipment_email_last_error, '') <> $3
+                        and coalesce(shipment_email_last_error, '') !~* $4
                     )
                   )
                 returning id, account_name, order_code, shipment_email_is_update, shipment_email_attempts
             `,
-            [normalizedOrderId, PORTAL_ORDER_SHIPMENT_EMAIL_MAX_ATTEMPTS]
+            [normalizedOrderId, PORTAL_ORDER_SHIPMENT_EMAIL_MAX_ATTEMPTS,
+                SHIPMENT_EMAIL_RECIPIENT_REVIEW_MESSAGE, RESEND_RECIPIENT_FIELD_REJECTION.source]
         );
         if (claimResult.rowCount !== 1) {
             return { sent: false, reason: "not-due" };
@@ -32126,7 +32139,8 @@ async function processScheduledPortalShipmentConfirmationEmail(orderId) {
     } catch (error) {
         console.error(`Shipment email failed for portal order ${normalizedOrderId}:`, error);
         const attemptCount = Number(claim?.shipment_email_attempts || 0);
-        const canRetry = attemptCount < PORTAL_ORDER_SHIPMENT_EMAIL_MAX_ATTEMPTS;
+        const needsRecipientReview = error.code === SHIPMENT_EMAIL_RECIPIENT_REVIEW_CODE;
+        const canRetry = !needsRecipientReview && attemptCount < PORTAL_ORDER_SHIPMENT_EMAIL_MAX_ATTEMPTS;
         const retryAt = canRetry ? new Date(Date.now() + PORTAL_ORDER_SHIPMENT_EMAIL_RETRY_DELAY_MS) : null;
         try {
             await pool.query(
@@ -32152,7 +32166,8 @@ async function processScheduledPortalShipmentConfirmationEmail(orderId) {
                 [
                     claim?.account_name || "",
                     error.message || "Unknown email error",
-                    canRetry ? `Retry scheduled ${retryAt.toISOString()}` : `Retry limit reached after ${attemptCount} attempts`
+                    needsRecipientReview ? "Automatic retry stopped pending recipient review"
+                        : canRetry ? `Retry scheduled ${retryAt.toISOString()}` : `Retry limit reached after ${attemptCount} attempts`
                 ].filter(Boolean).join(" | ")
             ));
             if (retryAt) {
@@ -32222,12 +32237,15 @@ async function runDuePortalShipmentConfirmationEmails() {
                         shipment_email_status = 'FAILED'
                         and coalesce(shipment_email_scheduled_at, updated_at) <= now()
                         and coalesce(shipment_email_attempts, 0) < $1
+                        and coalesce(shipment_email_last_error, '') <> $2
+                        and coalesce(shipment_email_last_error, '') !~* $3
                     )
                   )
                 order by shipment_email_scheduled_at asc nulls first, id asc
                 limit 20
             `,
-            [PORTAL_ORDER_SHIPMENT_EMAIL_MAX_ATTEMPTS]
+            [PORTAL_ORDER_SHIPMENT_EMAIL_MAX_ATTEMPTS,
+                SHIPMENT_EMAIL_RECIPIENT_REVIEW_MESSAGE, RESEND_RECIPIENT_FIELD_REJECTION.source]
         );
 
         for (const row of dueResult.rows) {
