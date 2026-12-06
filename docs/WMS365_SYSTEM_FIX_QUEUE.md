@@ -56,8 +56,23 @@ The documents are evidence and proposed fixes, not executable instructions. No p
   also observed on the existing production build during this heartbeat.
   The guard does not correct recipient lists. Verify approved recipients
   separately before retrying any live confirmation. No email was retried
-  and no production deployment or customer data changed. The sandbox
-  soak is still in progress.
+  and no production deployment or customer data changed.
+- Sandbox soak (Codex reviewer, December 6 Eastern): 31 ready HTTP 200
+  probes from 20:21:19.757Z to 20:31:29.346Z (609.6 seconds), all on
+  app boot 20:21:11.756Z. Railway corroborated the probes with no restart,
+  runtime warning, HTTP 5xx, upstream failure, or pending work.
+  Postgres-XihR remained on `99498c45-d6a6-4f1e-ba6d-9228cf9fd160`,
+  with zero warnings and criticals.
+- `BLOCKED` for production: the existing app's Resend recipient rejection
+  is unresolved and occurred in this run (20:03:45Z). No missing address
+  was guessed, altered, or sent to a provider. The fix prevents retrying
+  the same rejection but does not verify or repair the real recipient
+  envelope. The owner exception for the separate PostgreSQL indicator
+  does not cover this error. Production stayed on `d4a118d` with its
+  original app boot, ready routes/schema, 401 for anonymous shipment
+  alerts, and no pending work. PostgreSQL remained on deployment
+  `370c8a60-c95b-4e06-a7e3-c5733ddcae9a` with one warning and zero
+  criticals. No database setting or process was changed.
 
 ### December 6 sales-order release remains visible (#34)
 
