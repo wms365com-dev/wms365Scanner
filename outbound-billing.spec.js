@@ -2,7 +2,7 @@ const test = require("node:test");
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const vm = require("node:vm");
-const { createPortalOrderBillingEvents, createInvoiceFromBillingEvents } = require("./server");
+const { createPortalOrderBillingEvents, createInvoiceFromBillingEvents, nextBillingFinanceDocumentNumber } = require("./server");
 
 function createClient(enabledFees) {
     const events = [];
@@ -114,6 +114,30 @@ test("invoice generation rejects an incomplete selection before writing anything
     } };
     await assert.rejects(createInvoiceFromBillingEvents(client, { billingEventIds: [11, 12] }), { statusCode: 409 });
     assert.equal(queries, 1);
+});
+
+test("invoice numbering takes the ordinary exact lookup and only reconciles a prefix on a collision", async () => {
+    for (const collision of [false, true]) {
+        let scanCount = 0;
+        const client = { async query(sql, params) {
+            if (sql.includes("for update")) {
+                return { rows: [{ prefix: "INV", next_number: 1, number_padding: 6 }] };
+            }
+            if (sql.includes("select 1 from invoices")) {
+                assert.deepEqual(params, ["INV-000001"]);
+                return { rowCount: collision ? 1 : 0 };
+            }
+            if (sql.includes("max(substring(invoice_number")) {
+                scanCount++;
+                assert.deepEqual(params, ["INV-", "INV.", 5]);
+                return { rows: [{ last_number: "1000000" }] };
+            }
+            assert.match(sql, /update billing_finance_document_sequences/);
+            assert.deepEqual(params, ["invoice", collision ? 1000002 : 2]);
+        } };
+        assert.equal(await nextBillingFinanceDocumentNumber(client, "invoice", "INV"), collision ? "INV-1000001" : "INV-000001");
+        assert.equal(scanCount, collision ? 1 : 0);
+    }
 });
 
 test("finance review offers approval for pending charges and invoice selection only for approved charges", () => {

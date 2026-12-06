@@ -110,15 +110,23 @@ async function main() {
 
         async function stagedOrder(tag) {
             const ref = `${reference}-${tag}`;
-            let order = await savePortalOrderDraftForAccount(fixtureDb, company.name, {
-                poNumber: ref, shippingReference: ref, contactName: "Sandbox Receiver", requestedShipDate: due,
+            await fixtureDb.query("begin");
+            let order;
+            try {
+                order = await savePortalOrderDraftForAccount(fixtureDb, company.name, {
+                poNumber: ref, shippingReference: ref, contactName: "Sandbox Receiver", contactPhone: "905-555-0100", requestedShipDate: due,
                 orderType: "RETAIL_WHOLESALE", shipmentMethod: "PARCEL", fulfillmentLocationId: warehouseId,
                 shipToName: "Sandbox Receiver", shipToAddress1: "100 Test Street", shipToCity: "Mississauga",
                 shipToState: "ON", shipToPostalCode: "L5T 1V6", shipToCountry: "Canada", lines: [{ sku, quantity: 3 }]
-            }, null, { portalAccessId: null, enforceInventoryAvailability: true, activityActor: warehouse.actor.email });
-            await releasePortalOrderForAccount(fixtureDb, company.name, order.id, { activityActor: warehouse.actor.email });
-            for (const status of ["PICKING", "PICKED", "STAGED"]) {
-                order = await updateAdminPortalOrderStatus(fixtureDb, order.id, status, { idempotencyKey: `${ref}-${status}` }, warehouse.actor);
+                }, null, { portalAccessId: null, enforceInventoryAvailability: true, activityActor: warehouse.actor.email });
+                await releasePortalOrderForAccount(fixtureDb, company.name, order.id, { activityActor: warehouse.actor.email });
+                for (const status of ["PICKING", "PICKED", "STAGED"]) {
+                    order = await updateAdminPortalOrderStatus(fixtureDb, order.id, status, { idempotencyKey: `${ref}-${status}` }, warehouse.actor);
+                }
+                await fixtureDb.query("commit");
+            } catch (error) {
+                await fixtureDb.query("rollback");
+                throw error;
             }
             return {
                 order, path: `/api/admin/portal-orders/${order.id}/status`,

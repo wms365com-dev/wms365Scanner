@@ -75,7 +75,12 @@ test("Billing & Accounting module exposes Zoho replacement surfaces", async ({ p
       res.end(JSON.stringify(value));
     };
     if (url.pathname === "/api/version") return json({ build: { label: "audit" } });
+    if (url.pathname === "/api/app/me") return json({ authenticated: true, user: serverState.session.appUser });
     if (url.pathname === "/api/state") return json(serverState);
+    if (["/mobile-bridge.js", "/wms365-i18n.js"].includes(url.pathname)) {
+      res.writeHead(200, { "content-type": "application/javascript" });
+      return res.end(fs.readFileSync(path.join(__dirname, path.basename(url.pathname))));
+    }
     if (url.pathname === "/api/billing-finance") { financeReads++; return json(testFinanceState); }
     if (req.method === "POST" && url.pathname === "/api/billing-finance/billing-events/2/status") {
       testFinanceState.billingEvents[1].status = "approved";
