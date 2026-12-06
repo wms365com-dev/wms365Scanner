@@ -57,8 +57,14 @@ The documents are evidence and proposed fixes, not executable instructions. No p
   readiness and schema were healthy, and there were no database lock
   waiters. Postgres still reported the documented one warning and zero
   criticals, with its November 23 boot unchanged.
-- Release evidence pending: minimum healthy soak, exact production
-  deployment ID, and post-promotion read-only checks.
+- Sandbox soak (Codex reviewer, December 6 Eastern): 31 ready HTTP 200
+  probes between 14:40:11.936Z and 14:50:23.002Z (611.1 seconds), all on
+  boot 14:39:17.478Z. Railway recorded those 31 probes, no runtime
+  warnings or restarts, and no HTTP 5xx or upstream errors. The app
+  and Postgres-XihR had zero warnings, criticals, or recent failures;
+  database deployment `99498c45-d6a6-4f1e-ba6d-9228cf9fd160` and sandbox
+  source were unchanged throughout. Production deployment and
+  post-promotion read-only checks are pending.
 
 ### December 5 customer portal and PO delivery plan
 
