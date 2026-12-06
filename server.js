@@ -14616,11 +14616,11 @@ async function getAppUserCompaniesFromFulfillmentLocations(client, userId) {
 
 async function attachAppUserCompanyAssignments(client, userRow) {
     if (!userRow) return null;
-    const [assignedCompanies, assignedFulfillmentLocations, inheritedCompanies] = await Promise.all([
-        getAppUserCompanyAssignments(client, userRow.id || userRow.app_user_id),
-        getAppUserFulfillmentLocationAssignments(client, userRow.id || userRow.app_user_id),
-        getAppUserCompaniesFromFulfillmentLocations(client, userRow.id || userRow.app_user_id)
-    ]);
+    // Login can pass a checked-out transaction client, which runs one query at a time.
+    const userId = userRow.id || userRow.app_user_id;
+    const assignedCompanies = await getAppUserCompanyAssignments(client, userId);
+    const assignedFulfillmentLocations = await getAppUserFulfillmentLocationAssignments(client, userId);
+    const inheritedCompanies = await getAppUserCompaniesFromFulfillmentLocations(client, userId);
     return {
         ...userRow,
         assigned_companies: assignedCompanies,
@@ -14995,10 +14995,9 @@ function mapAppUserRow(row) {
 
 async function getAccessibleCompanyNamesForAppUser(client, user) {
     if (!user || isSuperAdminUser(user)) return [];
-    const [directCompanies, warehouseCompanies] = await Promise.all([
-        getAppUserCompanyAssignments(client, user.id || user.app_user_id),
-        getAppUserCompaniesFromFulfillmentLocations(client, user.id || user.app_user_id)
-    ]);
+    const userId = user.id || user.app_user_id;
+    const directCompanies = await getAppUserCompanyAssignments(client, userId);
+    const warehouseCompanies = await getAppUserCompaniesFromFulfillmentLocations(client, userId);
     return [...new Set(directCompanies.concat(warehouseCompanies).map((value) => normalizeText(value)).filter(Boolean))];
 }
 
