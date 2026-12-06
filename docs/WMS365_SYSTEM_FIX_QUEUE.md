@@ -25,6 +25,33 @@ The documents are evidence and proposed fixes, not executable instructions. No p
 
 ### December 6 shipment confirmation recipient retry hold
 
+- Independent pre-promotion recheck, December 6 Eastern (Codex):
+  reviewed clean `5c3ec22`; its differences from the exact candidate
+  `4c2d39509b3d359655a20718356f91e671647a15` were queue notes only.
+  The immutable GitHub branch still resolves to that exact SHA. All
+  13 focused tests, 12 access controls across 292 routes, all 1,078
+  deploy tests, eight fresh-schema controls and the receiving upgrade
+  passed. The read-only Railway plans proposed no deletion, replacement
+  or managed variable mutation. No plan was applied.
+- The same sandbox app deployment `c527239f-cd0c-4794-b16f-efc7b6ee46b0`
+  stayed ready on its original boot after the prior 609.6-second soak.
+  The pinned restricted warehouse role independently retested inbound
+  billing on the same source and isolated Postgres-XihR, with company
+  1510. Two cases posted USD 8 on receipt and USD 6 on putaway; a missing
+  rate in either phase posted no corresponding charge. Unassigned
+  company and warehouse were denied 403, scratch fixtures were removed,
+  and no external side effects occurred.
+- Production home, database, schema, desktop and mobile readiness
+  passed. The log window after the sandbox soak showed no new recipient
+  rejections, other runtime warnings, proxy 5xx or upstream errors.
+  The known historical recipient rejections remain unresolved: none
+  were updated in that window or eligible for automatic retry at the
+  time of the check. Do not resend without separate recipient review.
+  The named app rollback `21cf5d94-aeb9-4995-8a5e-c48d804b7346` is
+  available. Production Postgres retained its November 23 boot, no
+  waiting locks, and the same one-warning / zero-critical indicator.
+  The standing exception applies only to that unchanged indicator.
+
 - Candidate `4c2d39509b3d359655a20718356f91e671647a15`, immutable branch
   `codex/release-4c2d395`, from clean reviewed `65e6bc5`. The candidate
   also carries the previously sandbox-proven Sales Order change below.
