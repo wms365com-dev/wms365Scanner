@@ -242,8 +242,23 @@ The documents are evidence and proposed fixes, not executable instructions. No p
 - `VERIFIED` in sandbox and deployed: #33 desktop packing slip shows ordered,
   shipped and short by SKU; absent confirmations are unverified, not full
   shipments. PDF and shipment-email shortage behavior was not changed.
-- `FIXED - NEEDS RETEST`: #38 Cancel PO, the Reopen-to-Draft part of #46,
-  and #11 use visible, in-app confirmations. #46 address save on
+- `VERIFIED`: #38 Cancel PO. Independent December 6 UTC (December 5
+  Eastern, Codex) retest on `5065d64b5babbff6da12ff63d752d340ee02b50e`,
+  exact sandbox `8d38d6fb-cd1b-4a26-ac7d-3edb6a54eeda`. The deployed
+  desktop handler made no request on dismissal and one on confirmation.
+  An authenticated company 1510 warehouse admin cancelled SUBMITTED and
+  ARRIVED fixtures; original references remained in history, no receipts
+  or arrival messages were posted, and another warehouse returned 403.
+  Fixtures were removed. Fifteen focused checks, the 292-route access
+  audit, all 1,066 deploy checks, fresh boot, and receiving-schema
+  upgrade passed. Sandbox was on
+  the same boot and documented ten-minute soak for `5065d64`, without
+  new warnings or readiness failures. Production home and health were
+  HTTP 200 on unchanged deployment `3d93a464-efb5-417c-9827-1f8db56abfdd`
+  with rollback `bf44c224-88c8-4845-95cd-56d0da48b145`. No new release,
+  live transaction, or PostgreSQL restart occurred.
+- `FIXED - NEEDS RETEST`: the Reopen-to-Draft part of #46 and #11 use
+  visible, in-app confirmations. #46 address save on
   RELEASED/STAGED remains open.
 - Verification (Codex): 25 focused tests, 1,051 deployment tests, 10
   preflight tests, access-control audit across 292 routes, 3 Chromium
