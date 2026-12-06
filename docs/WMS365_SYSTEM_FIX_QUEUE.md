@@ -54,8 +54,13 @@ The documents are evidence and proposed fixes, not executable instructions. No p
 - Rollback: production `21cf5d94-aeb9-4995-8a5e-c48d804b7346` and sandbox
   `2ca2e88a-40ac-415d-b7d1-d2ae6f834c63`, both `d4a118d`. Production
   homepage, database, schema and entry routes were ready; lock waiters
-  were zero and PostgreSQL retained its November 23 boot. Sandbox soak
-  and production promotion are pending.
+  were zero and PostgreSQL retained its November 23 boot.
+- Sandbox soak (Codex reviewer, December 6 Eastern): 31 ready HTTP 200
+  probes from 19:48:46.756Z to 19:58:58.309Z (611.6 seconds), all on
+  app boot 19:48:41.122Z. Railway corroborated all 31 probes with no
+  runtime warnings, restart, HTTP 5xx, upstream errors, or pending work.
+  Postgres-XihR stayed on `99498c45-d6a6-4f1e-ba6d-9228cf9fd160` with
+  zero warnings or criticals. Production promotion is pending.
 
 ### December 6 released and staged sales-order address retest
 
