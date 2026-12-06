@@ -59,6 +59,15 @@ The documents are evidence and proposed fixes, not executable instructions. No p
   The known Postgres indicator remained at one warning, zero criticals;
   the read-only preflight confirmed the previous database boot, zero
   lock waiters and only canonical methods on staged shipments.
+- Production `bf44c224-88c8-4845-95cd-56d0da48b145` succeeded on
+  the exact sandbox commit. Server and desktop hashes matched; the
+  immutable BOL type and both existing Save controls were present.
+  Public version reported `27905745`; three public home and readiness
+  probes returned 200 on one app boot at 02:56:23.451Z. The schema
+  was current. No new runtime warnings, HTTP 5xx, or upstream errors
+  were observed. Production PostgreSQL stayed on deployment
+  `370c8a60-c95b-4e06-a7e3-c5733ddcae9a` with its November 23 boot
+  and no lock waiters. No production customer transactions were made.
 - Remaining: #28 Parcel and PICKED BOL support, per-line weight, carrier
   choices, pallet/weight prefill and shortage-note acceptance. Stage 5
   rated warehouse shipment to invoice, portal activation/Orders,
