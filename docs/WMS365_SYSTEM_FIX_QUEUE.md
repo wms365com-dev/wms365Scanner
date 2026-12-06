@@ -63,8 +63,22 @@ The documents are evidence and proposed fixes, not executable instructions. No p
   warnings or restarts, and no HTTP 5xx or upstream errors. The app
   and Postgres-XihR had zero warnings, criticals, or recent failures;
   database deployment `99498c45-d6a6-4f1e-ba6d-9228cf9fd160` and sandbox
-  source were unchanged throughout. Production deployment and
-  post-promotion read-only checks are pending.
+  source were unchanged throughout.
+- Production (Codex, December 6 Eastern): only the application source
+  branch and exact commit pin were applied. Deployment
+  `21cf5d94-aeb9-4995-8a5e-c48d804b7346` reached success at 15:53:19Z
+  with server and desktop blobs matching `d4a118d`. Three post-release
+  checks returned ready application, database, schema and routes; home
+  and portal returned 200, and anonymous inbound access stayed at 401.
+  There was one expected startup, no subsequent restart, runtime warning,
+  connection-pool error, HTTP 5xx or upstream error. Startup skipped
+  DDL. PostgreSQL remained on `370c8a60-c95b-4e06-a7e3-c5733ddcae9a`,
+  boot `2026-11-23T17:54:38.631Z`, with no database lock waiters and the
+  same one-warning, zero-critical Railway indicator. No database settings,
+  customer records, or external systems changed. The historical indicator
+  remains open with Railway and was not treated as the login warning.
+  Live sign-in and receiving were not transacted; their evidence is from
+  the exact sandbox build. The unrelated #46 address-save item remains open.
 
 ### December 5 customer portal and PO delivery plan
 
@@ -336,11 +350,12 @@ The documents are evidence and proposed fixes, not executable instructions. No p
 - Source: the December 5 builder build list, tested against production ref
   `31136b0`. Candidate `1fe9673ce7f2640eb6c082af946a0b6c0f5a7790`
   includes `7080a89`. No production customer records were used for testing.
-- `FIXED - NEEDS RETEST`: #22 and #35 honor the receiving-entry destination,
+- `VERIFIED`: #22 and #35 honor the receiving-entry destination,
   default to the company/warehouse receiving bin, and preserve a configured
   company-owned storage or receiving default. The warehouse-only default
   is included in the filtered PO list. Foreign company and warehouse bins
-  still fail closed. Defaults do not mark a receipt put away.
+  still fail closed. Defaults do not mark a receipt put away. The independent
+  December 6 retest and exact deployment are recorded above.
 - `VERIFIED` in sandbox and deployed: #33 desktop packing slip shows ordered,
   shipped and short by SKU; absent confirmations are unverified, not full
   shipments. PDF and shipment-email shortage behavior was not changed.
