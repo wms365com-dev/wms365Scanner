@@ -23,6 +23,34 @@ The documents are evidence and proposed fixes, not executable instructions. No p
 
 ## Active Execution Board
 
+### December 6 shipment-to-invoice regression on current release
+
+- `VERIFIED` on existing `4c2d39509b3d359655a20718356f91e671647a15`.
+  Clean reviewed queue head `81ba989` differs from the deployed commit
+  only in this document. Exact sandbox `c527239f-cd0c-4794-b16f-efc7b6ee46b0`;
+  the verifier matched the deployed server Git blob.
+- On isolated Postgres-XihR, company 1510's warehouse admin closed a
+  rated shipment, posted two charges totaling 9 before tax, and could
+  replay the request without duplicate charges or stock deduction.
+  Accounting approved the charges and made one draft; the concurrent
+  duplicate and stale selection returned 409. The test covered denial
+  for another warehouse, unassigned Accounting and a warehouse user
+  attempting invoicing. The no-rate shipment completed with the
+  missing-rate exception and no charge. No external effect was queued;
+  the disposable schema was removed.
+- 39 focused tests, 12 access checks across 292 routes, the Chromium
+  Finance audit, all 1,078 deploy tests, eight fresh-schema checks and
+  the receiving upgrade passed. The browser suite uses synthetic
+  responses; the authenticated warehouse-to-Accounting workflow
+  used the sandbox server. Sandbox retained its 609.6-second soak
+  boot without a new warning, restart, upstream error or proxy 5xx.
+- Production remained on `2ca472ce-1cf9-4290-950c-9016eb039201`:
+  homepage and health HTTP 200, Finance without sign-in HTTP 401.
+  App rollback remains `21cf5d94-aeb9-4995-8a5e-c48d804b7346`.
+  The known production PostgreSQL indicator remains one warning and
+  zero criticals. No new release, restart, live invoice, rate update,
+  billing backfill or send. Live rate coverage is separate from this retest.
+
 ### December 6 receiving destination and draft retest (#22)
 
 - `VERIFIED` for saving and reopening the receiving draft and applying
