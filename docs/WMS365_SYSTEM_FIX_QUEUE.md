@@ -23,6 +23,38 @@ The documents are evidence and proposed fixes, not executable instructions. No p
 
 ## Active Execution Board
 
+### December 6 released and staged sales-order address retest
+
+- `VERIFIED`: the address-save portion of #46. Clean reviewed baseline
+  `419584a` was documentation-only relative to exact app
+  `d4a118d27a5038fdac0fde9ae235eabeb11c1594`. In a disposable schema on
+  sandbox `2ca2e88a-40ac-415d-b7d1-d2ae6f834c63`, a company 1510 warehouse
+  admin used the deployed save action with an authenticated API session.
+  Both RELEASED and STAGED saved and reloaded the corrected Canadian
+  address and `L1L 1L1` postal code. Requested lines, reserved allocations,
+  stock, shipment records, inventory ledger and billing remained unchanged.
+  Wrong company, wrong warehouse and floor-worker edits returned 403;
+  tracked, shipped and stale updates returned 409; a US ZIP for Canada and
+  unconfirmed updates returned 400. Rejected records remained unchanged.
+- Chromium exercised the actual Save action and confirmation on desktop
+  RELEASED and mobile STAGED with synthetic responses. Both dismissal
+  and Escape sent zero requests; acceptance sent one address-only PUT.
+  Authenticated persistence evidence is from the isolated sandbox checks,
+  not a production transaction. Scratch schemas were removed and all
+  external effects remained disabled.
+- Verification (Codex, December 6 Eastern): 25 targeted tests, 12 access
+  checks across 292 routes, all 1,072 deploy tests and eight fresh-schema
+  controls plus legacy receiving upgrade passed. Sandbox still used boot
+  14:39:17.478Z and the prior verified 611.1-second soak, with no new log
+  warning, HTTP 5xx or upstream failure during this retest. Production
+  `21cf5d94-aeb9-4995-8a5e-c48d804b7346` remained ready on the same commit;
+  home was 200 and the protected sales-order list returned 401 without
+  authentication. Named rollback remains `48969c12-1b98-47c3-82a5-58b2c2e1c9ee`.
+  No application code, new deployment, live write or PostgreSQL restart.
+  The pre-existing Railway PostgreSQL indicator remains one warning and
+  zero criticals. This retest does not clear the unrelated email or
+  integration issues or verify other actions in #11.
+
 ### December 6 sales-order Reopen to Draft retest
 
 - `VERIFIED`: Reopen-to-Draft portion of #46/#11 only. Independent
@@ -46,8 +78,9 @@ The documents are evidence and proposed fixes, not executable instructions. No p
   returned 401 in both environments. Rollback remains
   `48969c12-1b98-47c3-82a5-58b2c2e1c9ee`. No app code, deployment,
   live transaction, database restart or external send by this retest.
-- Remaining risk: #46 address-save on RELEASED/STAGED is separate and
-  remains open. Production logs also show one recurring shipment email
+- At this retest, #46 address-save on RELEASED/STAGED was separate and
+  still open; see the subsequent independent retest above. Production logs
+  also show one recurring shipment email
   recipient validation rejection: twice on the prior release and once
   on the current one, for the same order. No newly affected order was
   observed in these log slices. This is separate from the existing
@@ -408,7 +441,8 @@ The documents are evidence and proposed fixes, not executable instructions. No p
   live transaction, or PostgreSQL restart occurred.
 - `VERIFIED`: the Reopen-to-Draft portion of #46/#11 uses an in-app
   confirmation. The independent December 6 retest is recorded above.
-  #46 address save on RELEASED/STAGED remains open.
+  The #46 address save on RELEASED/STAGED passed its separate December 6
+  retest above.
 - Verification (Codex): 25 focused tests, 1,051 deployment tests, 10
   preflight tests, access-control audit across 292 routes, 3 Chromium
   warehouse tests and 10 Chromium portal navigation tests passed. A separate
