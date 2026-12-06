@@ -54,6 +54,18 @@ test("receiving default is company and warehouse specific without overriding a t
     assert.throws(() => assertCompanyReceivingStageLocation(inbound, "OTHER-WH-OWN1510-REC"), { statusCode: 409 });
 });
 
+test("the company-filtered inbound list carries the same receiving defaults as detail, but portal responses do not expose them", () => {
+    for (const name of ["getPortalInboundById", "getAdminPortalInbounds", "getPortalInboundsForAccount"]) {
+        const start = server.indexOf(`async function ${name}(`);
+        const end = server.indexOf("\n    );", start);
+        assert.ok(start >= 0 && end > start);
+        const query = server.slice(start, end);
+        assert.match(query, /oa\.id as receiving_owner_id,\s*cfl\.default_receiving_bin/);
+        assert.match(query, /cfl\.account_name = i\.account_name and cfl\.fulfillment_location_id = i\.fulfillment_location_id/);
+    }
+    assert.match(server, /downloadPathPrefix === "\/api\/admin\/portal-inbound-documents"[\s\S]*?assignedReceivingStageLocation: row\.default_receiving_bin/);
+});
+
 test("posting direct putaway requires explicit confirmation and a locked compatible storage bin", () => {
     assert.match(ui, /receivingLocation: directBin, confirmDirectPutaway: true/);
     assert.match(server, /details\?\.confirmDirectPutaway === true/);

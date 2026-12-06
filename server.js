@@ -35363,9 +35363,14 @@ async function getPortalInboundsForAccount(accountName, client = pool, downloadP
                 i.*,
                 fl.code as fulfillment_location_code,
                 fl.name as fulfillment_location_name,
-                fl.partner_name as fulfillment_partner_name
+                fl.partner_name as fulfillment_partner_name,
+                oa.id as receiving_owner_id,
+                cfl.default_receiving_bin
             from portal_inbounds i
             left join fulfillment_locations fl on fl.id = i.fulfillment_location_id
+            left join owner_accounts oa on oa.name = i.account_name
+            left join company_fulfillment_locations cfl
+              on cfl.account_name = i.account_name and cfl.fulfillment_location_id = i.fulfillment_location_id
             where i.account_name = $1
             order by i.created_at desc, i.id desc
             limit 100
