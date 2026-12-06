@@ -73,13 +73,29 @@ The documents are evidence and proposed fixes, not executable instructions. No p
   no observed lock waiters. The known one-warning, zero-critical
   indicator remained visible under the standing app release exception.
 - The December 5 Basics report tested `1fe9673`, predating this release.
-  Retest #46, #34, #39, #44 and the false staged BOL destination check
+  Retest #46, #34, #44 and the false staged BOL destination check
   against `a8b5af1`; the report still reproduces the unsaved-form trap
   (#11) on its tested build, so verify the real browser paths before
   closing it. Track new #47 as P0: PO pallet count, validated carrier and
   contact, duplicate references, expected-date validation, and creator
   attribution. The entire receipt-to-invoice and audit acceptance run
   has not yet passed. Prioritize these basics before wish-list work.
+- Independent #39 retest, December 6 UTC (December 5 Eastern, Codex):
+  `VERIFIED` on exact sandbox deployment
+  `cfa4ec7b-696d-41b4-9bf9-2e249e6dfa3c` (`a8b5af1`). The deployed
+  inline Order Processing handler made no request when dismissed. On
+  confirmation an authenticated company 1510 warehouse admin cancelled
+  the test order and reloaded it as CANCELLED. Unassigned company and
+  warehouse requests returned 403. The first fixture cleanup needed its
+  generated child shipment removed before the parent order; fixtures were
+  removed with constraints intact and the complete rerun passed, cleanup
+  included. Production remained on `502ba4f0-deb7-44cf-8105-7460f9fc99e1`,
+  the named rollback `7ba64c8f-2fd2-432e-a5a1-fcb7ac189642` was unchanged,
+  and the original 10-minute soak remained valid on the same sandbox boot.
+  Recheck passed 16 focused tests, the 292-route access-control audit,
+  10 preflight tests, 1,058 deployment tests, fresh boot and the receiving
+  upgrade. Production home and readiness were HTTP 200; no code, deployment
+  or live data changed.
 
 ### December 5 builder retest, first batch
 
