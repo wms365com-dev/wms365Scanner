@@ -5788,6 +5788,8 @@ app.post("/api/admin/portal-orders/:id/bill-of-lading/prepare", async (req, res,
                 resourceType: "PORTAL_ORDER_BOL",
                 resourceId: orderId
             });
+            const locked = await client.query("select id from portal_orders where id=$1 and account_name=$2 for update", [orderId, accountName]);
+            if (locked.rowCount !== 1) throw httpError(404, "That sales order could not be found.");
             const fullOrder = await getPortalOrderById(client, orderId, accountName, "/api/admin/portal-order-documents");
             if (!fullOrder) throw httpError(404, "That sales order could not be found.");
             const scopedOrder = scopePortalOrderToFulfillmentLocationIds(fullOrder, explicitLocationIds || []);
@@ -34166,12 +34168,13 @@ function getPortalOrderBolShipmentEntries(order = {}) {
 
 function getPortalOrderBillOfLadingReadiness(order = {}) {
     const status = normalizePortalOrderStatus(order.status || "");
+    const orderMethod = normalizePortalShipmentMethod(order.shipmentMethod || order.shipment_method);
     const commonMissing = [];
     if (status !== "STAGED") commonMissing.push(`Order status must be STAGED (current status: ${status || "UNKNOWN"})`);
     if (!normalizeText(order.accountName || order.account_name)) commonMissing.push("Customer company");
     if (!normalizeText(order.poNumber || order.po_number || order.shippingReference || order.shipping_reference)) commonMissing.push("PO number or shipping reference");
     if (!normalizeFreeText(order.shipToName || order.ship_to_name) && !normalizeFreeText(order.contactName || order.contact_name)) commonMissing.push("Ship-to company name");
-    if (normalizePortalShipmentMethod(order.shipmentMethod || order.shipment_method) !== PORTAL_ORDER_SHIPMENT_METHODS.CUSTOMER_PICKUP) {
+    if (orderMethod !== PORTAL_ORDER_SHIPMENT_METHODS.CUSTOMER_PICKUP) {
         if (!normalizeFreeText(order.shipToAddress1 || order.ship_to_address1)) commonMissing.push("Ship-to street address");
         if (!normalizeFreeText(order.shipToCity || order.ship_to_city)) commonMissing.push("Ship-to city");
         if (!normalizeFreeText(order.shipToState || order.ship_to_state)) commonMissing.push("Ship-to province/state");
@@ -34186,7 +34189,9 @@ function getPortalOrderBillOfLadingReadiness(order = {}) {
         if (!warehouseName) missing.push("Ship-from warehouse name");
         if (!warehouseAddress) missing.push("Ship-from warehouse address");
         if (!shipment.lines.length) missing.push("At least one shipment line");
-        if (shipment.method === PORTAL_ORDER_SHIPMENT_METHODS.PARCEL) missing.push("Freight or customer-pickup shipment type (parcel shipments do not use a BOL)");
+        if (orderMethod === PORTAL_ORDER_SHIPMENT_METHODS.PARCEL || shipment.method === PORTAL_ORDER_SHIPMENT_METHODS.PARCEL) {
+            missing.push("Freight or customer-pickup shipment type (parcel shipments do not use a BOL)");
+        }
         if (!shipment.carrier) missing.push("Carrier");
         if (!Number.isInteger(shipment.totalPallets) || shipment.totalPallets < 1) missing.push("Total pallets");
         if (!Number.isFinite(Number(shipment.totalWeight)) || Number(shipment.totalWeight) <= 0) missing.push("Total shipment weight");
@@ -41783,6 +41788,10 @@ async function preparePortalOrderBillOfLading(client, fullOrder, scopedOrder, in
     if (normalizePortalOrderStatus(fullOrder.status) !== "STAGED") {
         throw httpError(409, `The BOL can only be generated after the order is staged. ${fullOrder.orderCode || "This order"} is currently ${fullOrder.status || "not staged"}.`);
     }
+    const orderMethod = normalizePortalShipmentMethod(fullOrder.shipmentMethod);
+    if (orderMethod === PORTAL_ORDER_SHIPMENT_METHODS.PARCEL) {
+        throw httpError(400, "Parcel orders use a shipping label and tracking, not a freight BOL.");
+    }
     const visibleShipments = Array.isArray(scopedOrder.warehouseShipments) ? scopedOrder.warehouseShipments : [];
     if (!visibleShipments.length) throw httpError(409, "No warehouse shipment is available for this order.");
     const visibleById = new Map(visibleShipments.map((shipment) => [String(shipment.id), shipment]));
@@ -41799,31 +41808,41 @@ async function preparePortalOrderBillOfLading(client, fullOrder, scopedOrder, in
         if (requestedIds.has(shipmentId)) throw httpError(400, "Each warehouse shipment can only appear once in the BOL form.");
         requestedIds.add(shipmentId);
         const current = visibleById.get(shipmentId);
-        const shipmentMethod = normalizePortalShipmentMethod(rawShipment?.shipmentMethod || rawShipment?.shipment_method || current.shipmentMethod || fullOrder.shipmentMethod);
+        const shipmentMethod = normalizePortalShipmentMethod(current.shipmentMethod || orderMethod);
+        if (shipmentMethod === PORTAL_ORDER_SHIPMENT_METHODS.PARCEL) {
+            throw httpError(400, "Parcel shipments use a shipping label and tracking, not a freight BOL.");
+        }
+        const suppliedMethod = rawShipment?.shipmentMethod || rawShipment?.shipment_method;
+        if (suppliedMethod && normalizePortalShipmentMethod(suppliedMethod) !== shipmentMethod) {
+            throw httpError(409, "The shipment method cannot be changed while preparing a bill of lading.");
+        }
         const carrier = normalizeFreeText(rawShipment?.carrier || rawShipment?.carrierName || rawShipment?.carrier_name || current.carrier);
         const totalPallets = toPositiveInt(rawShipment?.totalPallets ?? rawShipment?.total_pallets);
         const totalWeight = Number(rawShipment?.totalWeight ?? rawShipment?.total_weight);
         const weightUom = normalizeText(rawShipment?.weightUom || rawShipment?.weight_uom || current.weightUom || "LB") === "KG" ? "KG" : "LB";
         const deliveryDate = normalizeDateInput(rawShipment?.deliveryDate || rawShipment?.delivery_date || current.deliveryDate || "");
-        if (shipmentMethod === PORTAL_ORDER_SHIPMENT_METHODS.PARCEL) {
-            throw httpError(400, "A bill of lading is for LTL, FTL, truck, or customer-pickup shipments. Change the shipment type or use parcel tracking instead.");
-        }
         if (!carrier) throw httpError(400, "Enter the carrier before generating the BOL.");
         if (!totalPallets) throw httpError(400, "Enter the total number of pallets before generating the BOL.");
-        if (!Number.isFinite(totalWeight) || totalWeight <= 0) throw httpError(400, "Enter the total shipment weight before generating the BOL.");
+        if (!Number.isFinite(totalWeight) || totalWeight <= 0 || totalWeight > 1000000) throw httpError(400, "Enter a valid total shipment weight before generating the BOL.");
         if (!deliveryDate) throw httpError(400, "Enter the delivery or requested ship date before generating the BOL.");
-        await updateWarehouseShipmentDetail(client, shipmentId, {
-            status: "STAGED",
-            shipmentMethod,
-            carrier,
-            trackingReference: rawShipment?.trackingReference || rawShipment?.tracking_reference || current.trackingReference || "",
-            bolReference: rawShipment?.bolReference || rawShipment?.bol_reference || current.bolReference
-                || `BOL-${normalizeText(fullOrder.orderCode || fullOrder.id)}${visibleShipments.length > 1 ? `-${normalizeText(current?.warehouse?.code || shipmentId)}` : ""}`,
-            totalPallets,
-            totalWeight,
-            weightUom,
-            deliveryDate
-        }, { accountName: fullOrder.accountName, actor });
+        const trackingReference = normalizeFreeText(rawShipment?.trackingReference || rawShipment?.tracking_reference || current.trackingReference);
+        const bolReference = normalizeFreeText(rawShipment?.bolReference || rawShipment?.bol_reference || current.bolReference)
+            || `BOL-${normalizeText(fullOrder.orderCode || fullOrder.id)}${visibleShipments.length > 1 ? `-${normalizeText(current?.warehouse?.code || shipmentId)}` : ""}`;
+        assertShipmentMethodMatchesTrackingReference({ shipmentMethod, carrierName: carrier, trackingReference });
+        const changed = await client.query(
+            `update warehouse_shipments
+             set carrier_name=$4, tracking_reference=$5, bol_reference=$6, total_pallets=$7,
+                 total_weight=$8, weight_uom=$9, delivery_date=$10, updated_at=now()
+             where id=$1 and order_id=$2 and account_name=$3 and status='STAGED' and shipment_method=$11
+             returning shipment_code`,
+            [shipmentId, fullOrder.id, fullOrder.accountName, carrier, trackingReference, bolReference,
+                totalPallets, Number(totalWeight.toFixed(3)), weightUom, deliveryDate, shipmentMethod]
+        );
+        if (changed.rowCount !== 1) {
+            throw httpError(409, "The warehouse shipment is no longer staged with the same shipment method. Reload the order and review it again.");
+        }
+        await insertActivity(client, "shipment", `Updated warehouse shipment ${changed.rows[0].shipment_code}`,
+            [fullOrder.accountName, current.warehouse?.name, "STAGED", actor].filter(Boolean).join(" | "));
     }
 
     const allShipmentsResult = await client.query(
@@ -41836,14 +41855,14 @@ async function preparePortalOrderBillOfLading(client, fullOrder, scopedOrder, in
         const shipment = allShipments[0];
         await client.query(
             `update portal_orders
-             set shipment_method=$2, shipped_carrier_name=$3, shipped_tracking_reference=$4,
-                 outbound_total_pallets=$5,
-                 routing_total_weight=case when routed_at is null then $6 else routing_total_weight end,
-                 routing_weight_uom=case when routed_at is null then $7 else routing_weight_uom end,
-                 routing_requested_delivery_date=case when routed_at is null then $8 else routing_requested_delivery_date end,
+             set shipped_carrier_name=$2, shipped_tracking_reference=$3,
+                 outbound_total_pallets=$4,
+                 routing_total_weight=case when routed_at is null then $5 else routing_total_weight end,
+                 routing_weight_uom=case when routed_at is null then $6 else routing_weight_uom end,
+                 routing_requested_delivery_date=case when routed_at is null then $7 else routing_requested_delivery_date end,
                  updated_at=now()
              where id=$1`,
-            [fullOrder.id, shipment.shipment_method, shipment.carrier_name, shipment.tracking_reference,
+            [fullOrder.id, shipment.carrier_name, shipment.tracking_reference,
                 Number(shipment.total_pallets) || 0, shipment.total_weight, shipment.weight_uom,
                 shipment.delivery_date || null]
         );

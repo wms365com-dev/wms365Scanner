@@ -2,6 +2,7 @@ const test = require("node:test");
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
+const vm = require("node:vm");
 
 const {
     getPortalOrderBolShipmentEntries,
@@ -219,9 +220,11 @@ test("BOL preparation writes actual shipment values but only updates the routing
     let orderUpdate;
     const client = {
         async query(sql, args) {
-            if (sql.includes("select s.*, o.order_code")) return { rows: [shipment] };
             if (sql.includes("update warehouse_shipments")) {
-                [shipment.total_weight, shipment.weight_uom, shipment.delivery_date] = args.slice(10, 13);
+                assert.match(sql, /where id=\$1 and order_id=\$2 and account_name=\$3 and status='STAGED' and shipment_method=\$11/);
+                assert.doesNotMatch(sql.split("where")[0], /shipment_method\s*=|\bstatus\s*=/i);
+                [shipment.total_weight, shipment.weight_uom, shipment.delivery_date] = args.slice(7, 10);
+                return { rows: [{ shipment_code: "SHP-TEST-001" }], rowCount: 1 };
             } else if (sql.includes("select * from warehouse_shipments where order_id")) {
                 return { rows: [shipment] };
             } else if (sql.includes("update portal_orders")) {
@@ -236,10 +239,64 @@ test("BOL preparation writes actual shipment values but only updates the routing
         shipments: [{ shipmentId: "501", totalPallets: 2, totalWeight: 570, weightUom: "KG", deliveryDate: "2026-09-04" }]
     });
     assert.deepEqual([shipment.total_weight, shipment.weight_uom, shipment.delivery_date], [570, "KG", "2026-09-04"]);
-    assert.deepEqual(orderUpdate.args.slice(5), [570, "KG", "2026-09-04"]);
-    for (const [column, parameter] of [["routing_total_weight", 6], ["routing_weight_uom", 7], ["routing_requested_delivery_date", 8]]) {
+    assert.deepEqual(orderUpdate.args.slice(4), [570, "KG", "2026-09-04"]);
+    assert.doesNotMatch(orderUpdate.sql, /shipment_method\s*=/i);
+    for (const [column, parameter] of [["routing_total_weight", 5], ["routing_weight_uom", 6], ["routing_requested_delivery_date", 7]]) {
         assert.ok(orderUpdate.sql.includes(`${column}=case when routed_at is null then $${parameter} else ${column} end`));
     }
+});
+
+test("BOL cannot convert a parcel or change the classification of staged freight", async () => {
+    const client = { async query() { assert.fail("A shipment method conflict must fail before changing any record"); } };
+    const freight = stagedFreightOrder();
+    await assert.rejects(preparePortalOrderBillOfLading(client, freight, freight, {
+        shipments: [{ shipmentId: "501", shipmentMethod: "FTL_FREIGHT" }]
+    }), { statusCode: 409 });
+    const parcel = stagedFreightOrder({ shipmentMethod: "PARCEL" });
+    assert.equal(getPortalOrderBillOfLadingReadiness(parcel).ready, false);
+    await assert.rejects(preparePortalOrderBillOfLading(client, parcel, parcel, {
+        shipments: [{ shipmentId: "501", shipmentMethod: "LTL_FREIGHT" }]
+    }), { statusCode: 400 });
+    const parcelShipment = stagedFreightOrder();
+    parcelShipment.warehouseShipments[0].shipmentMethod = "PARCEL";
+    await assert.rejects(preparePortalOrderBillOfLading(client, parcelShipment, parcelShipment, {
+        shipments: [{ shipmentId: "501", shipment_method: "LTL_FREIGHT" }]
+    }), { statusCode: 400 });
+});
+
+test("a concurrently modified shipment stops BOL preparation before the order is written", async () => {
+    const order = stagedFreightOrder();
+    let calls = 0;
+    const client = {
+        async query(sql) {
+            calls++;
+            assert.match(sql, /update warehouse_shipments/);
+            return { rowCount: 0, rows: [] };
+        }
+    };
+    await assert.rejects(preparePortalOrderBillOfLading(client, order, order, {
+        shipments: [{ shipmentId: "501", totalPallets: 2, totalWeight: 570, weightUom: "KG", deliveryDate: "2026-09-04" }]
+    }), { statusCode: 409 });
+    assert.equal(calls, 1);
+});
+
+test("the BOL form renders the saved freight type without an editable shipment method", () => {
+    const html = fs.readFileSync(path.join(__dirname, "index.html"), "utf8");
+    const source = html.match(/        function renderOrderBolShipmentFields\(order\) \{[\s\S]*?\r?\n        \}/)?.[0];
+    assert.ok(source, "Expected the BOL field renderer");
+    const context = {
+        ui: { orderBolShipmentFields: {} },
+        normalizeShipmentMethod: (value) => value,
+        esc: String,
+        attr: String,
+        TRACKABLE_CARRIER_OPTIONS: ["Day & Ross"],
+        order: stagedFreightOrder()
+    };
+    vm.runInNewContext(`${source}\nrenderOrderBolShipmentFields(order);`, context);
+    const fields = context.ui.orderBolShipmentFields.innerHTML;
+    assert.match(fields, /<strong>LTL freight<\/strong>/);
+    assert.match(fields, /data-bol-carrier[^>]*value="Day & Ross"/);
+    assert.doesNotMatch(fields, /data-bol-shipment-method/);
 });
 
 test("BOL preparation rejects a shipment outside warehouse scope before querying", async () => {
@@ -265,6 +322,8 @@ test("BOL routes and UI preserve warehouse access controls and staged-only visib
     assert.match(html, /order\.status === "STAGED"[^\n]*data-generate-bol/);
     assert.match(html, /id="orderBolModal"/);
     assert.match(html, /bill-of-lading\/prepare/);
+    assert.doesNotMatch(html, /data-bol-shipment-method/);
+    assert.match(html, /if \(isParcelOrderForBol\(order\)\)/);
     assert.match(html, /openWarehouseOrderBolModal[\s\S]*?orderBolModal\.classList\.remove\("hidden"\)[\s\S]*?requestPortalOrderDetail\(orderId\)/);
     assert.match(html, /saveAndGenerateWarehouseOrderBol[\s\S]*?openWarehouseDocumentPreview\(\{[\s\S]*?bill-of-lading\.pdf/);
     assert.doesNotMatch(html, /saveAndGenerateWarehouseOrderBol[\s\S]*?window\.open\("about:blank"/);

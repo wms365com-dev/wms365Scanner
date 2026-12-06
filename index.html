@@ -24555,6 +24555,7 @@
                 const weightUom = shipment.weightUom || (isSingleShipment ? order.routingWeightUom : "LB") || "LB";
                 const deliveryDate = shipment.deliveryDate || order.routingAppointment?.appointmentDate || order.routingRequestedDeliveryDate || order.requestedShipDate || "";
                 const method = normalizeShipmentMethod(shipment.shipmentMethod || order.shipmentMethod || "LTL_FREIGHT");
+                const methodLabel = { LTL_FREIGHT: "LTL freight", FTL_FREIGHT: "FTL freight", CUSTOMER_PICKUP: "Customer pickup", PARCEL: "Parcel" }[method];
                 return `
                     <section class="portal-order-shipping-box" data-order-bol-shipment="${attr(shipment.id)}">
                         <div class="header-copy">
@@ -24562,14 +24563,10 @@
                             <p class="meta">${esc(shipment.externalId || order.orderCode || "Warehouse shipment")}${shipments.length > 1 ? " | A separate BOL page will be generated for this warehouse." : ""}</p>
                         </div>
                         <div class="form-grid compact-grid">
-                            <label class="field">
+                            <div class="field">
                                 <span>Shipment Type</span>
-                                <select data-bol-shipment-method>
-                                    <option value="LTL_FREIGHT" ${method === "LTL_FREIGHT" ? "selected" : ""}>LTL freight</option>
-                                    <option value="FTL_FREIGHT" ${method === "FTL_FREIGHT" ? "selected" : ""}>FTL freight</option>
-                                    <option value="CUSTOMER_PICKUP" ${method === "CUSTOMER_PICKUP" ? "selected" : ""}>Customer pickup</option>
-                                </select>
-                            </label>
+                                <strong>${esc(methodLabel)}</strong>
+                            </div>
                             <label class="field">
                                 <span>Carrier</span>
                                 <input data-bol-carrier type="text" list="bol-carriers-${attr(shipment.id)}" value="${attr(carrier)}" placeholder="Required">
@@ -24613,6 +24610,7 @@
             ui.orderBolRequirements.textContent = "Checking the freight shipment before the BOL is generated.";
             ui.orderBolRequirements.classList.remove("error");
             ui.orderBolShipmentFields.innerHTML = `<div class="empty">Loading shipment details...</div>`;
+            if (ui.saveAndGenerateOrderBolBtn) ui.saveAndGenerateOrderBolBtn.disabled = true;
             ui.orderBolModal.classList.remove("hidden");
             ui.orderBolModal.setAttribute("aria-hidden", "false");
             try {
@@ -24630,6 +24628,13 @@
                     currentOrderBolOrderId = String(order.id);
                     currentOrderBolDetail = order;
                     ui.orderBolTitle.textContent = `Generate BOL - ${order.orderCode}`;
+                    if (isParcelOrderForBol(order)) {
+                        ui.orderBolMeta.textContent = "Parcel shipment";
+                        ui.orderBolRequirements.textContent = "Use the shipping label and tracking for this parcel shipment. A freight BOL is not available.";
+                        ui.orderBolRequirements.classList.add("error");
+                        ui.orderBolShipmentFields.innerHTML = "";
+                        return null;
+                    }
                     ui.orderBolMeta.textContent = order.warehouseShipments.length > 1
                         ? `${order.warehouseShipments.length} warehouse shipments will produce separate BOL pages.`
                         : "Confirm the freight details recorded on this staged order.";
@@ -24639,6 +24644,7 @@
                         : "Required: freight shipment type, carrier, total pallets, total shipment weight, and delivery date.";
                     ui.orderBolRequirements.classList.toggle("error", commonMissing.length > 0);
                     renderOrderBolShipmentFields(order);
+                    if (ui.saveAndGenerateOrderBolBtn) ui.saveAndGenerateOrderBolBtn.disabled = false;
                     if (ui.orderBolMessage) {
                         ui.orderBolMessage.textContent = "";
                         ui.orderBolMessage.className = "status";
@@ -24657,7 +24663,6 @@
             const shipments = [...ui.orderBolShipmentFields.querySelectorAll("[data-order-bol-shipment]")].map((section, index) => {
                 const shipment = {
                     shipmentId: section.dataset.orderBolShipment,
-                    shipmentMethod: section.querySelector("[data-bol-shipment-method]")?.value || "",
                     carrier: section.querySelector("[data-bol-carrier]")?.value.trim() || "",
                     trackingReference: section.querySelector("[data-bol-tracking]")?.value.trim() || "",
                     totalPallets: Number.parseInt(section.querySelector("[data-bol-total-pallets]")?.value || "", 10),
@@ -24684,6 +24689,9 @@
             const orderId = currentOrderBolOrderId;
             if (!order?.id || String(order.id) !== orderId) {
                 return showMessage(ui.orderBolMessage, "Wait for the shipment details to load before generating the BOL.", "error");
+            }
+            if (isParcelOrderForBol(order)) {
+                return showMessage(ui.orderBolMessage, "Use the shipping label and tracking for this parcel shipment.", "error");
             }
             const commonMissing = getOrderBolCommonMissing(order);
             const payload = collectOrderBolPayload();
@@ -24723,6 +24731,11 @@
                 showMessage(ui.orderBolMessage, error.message, "error");
                 return null;
             }
+        }
+
+        function isParcelOrderForBol(order) {
+            return normalizeShipmentMethod(order?.shipmentMethod) === "PARCEL"
+                || (order?.warehouseShipments || []).some((shipment) => normalizeShipmentMethod(shipment.shipmentMethod) === "PARCEL");
         }
 
         async function deleteWarehouseSalesOrder(context = null) {
