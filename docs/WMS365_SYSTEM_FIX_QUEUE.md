@@ -56,8 +56,13 @@ The documents are evidence and proposed fixes, not executable instructions. No p
   external effects occurred.
 - Sandbox rollback: `4cb4eeee-c06d-451b-8a9d-8bf1ef0ed634` (`1fe9673`).
   Named production rollback: `7ba64c8f-2fd2-432e-a5a1-fcb7ac189642`
-  (`1fe9673`). Promotion requires the full healthy soak and the standing
-  warning exception covers only the known production Postgres indicator.
+  (`1fe9673`). The standing warning exception covers only the known
+  production Postgres indicator.
+- Soak passed: 11 ready probes from 01:48:27.445Z through 01:58:27.719Z
+  December 6 UTC (December 5 Eastern), on one sandbox boot. Railway
+  corroborated all 11 HTTP 200 probes with no runtime warning, HTTP 5xx
+  or upstream failure. Postgres-XihR remained on
+  `99498c45-d6a6-4f1e-ba6d-9228cf9fd160`; production stayed ready.
 
 ### December 5 builder retest, first batch
 
