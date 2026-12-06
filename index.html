@@ -21025,8 +21025,12 @@
             });
             financeEl("financeEventForm")?.addEventListener("submit", saveFinanceBillingEvent);
             financeEl("financeCreateInvoiceFromEventsBtn")?.addEventListener("click", createFinanceInvoiceFromEvents);
+            financeEl("financeEventsBody")?.addEventListener("click", (event) => {
+                const button = event.target.closest("[data-finance-event-approve]");
+                if (button) approveFinanceBillingEvent(button);
+            });
             financeEl("financeSelectAllEvents")?.addEventListener("change", (event) => {
-                document.querySelectorAll("[data-finance-event-select]").forEach((box) => { box.checked = event.target.checked; });
+                document.querySelectorAll("[data-finance-event-select]:enabled").forEach((box) => { box.checked = event.target.checked; });
             });
             financeEl("financeInvoiceForm")?.addEventListener("submit", saveFinanceInvoice);
             financeEl("financeInvoicesBody")?.addEventListener("click", (event) => {
@@ -21191,7 +21195,13 @@
 
         function renderFinanceEvents() {
             const rows = filteredFinanceRows(financeState.billingEvents || [], "activityDate");
-            if (financeEl("financeEventsBody")) financeEl("financeEventsBody").innerHTML = rows.map((event) => `<tr><td><input type="checkbox" data-finance-event-select value="${attr(event.id)}" ${event.status === "approved" ? "" : "disabled"}></td><td>${esc(formatDate(event.activityDate))}</td><td>${esc(event.customerId)}</td><td>${esc(event.activityType)}</td><td>${esc(event.chargeType)}</td><td>${esc(formatDecimal(event.quantity))}</td><td>${esc(money(event.unitRate))}</td><td>${esc(money(event.amount))}</td><td>${esc(event.status)}</td><td>${esc(event.invoiceId || "-")}</td><td>${esc([event.sourceModule, event.sourceReference].filter(Boolean).join(" | ") || "-")}</td></tr>`).join("") || `<tr><td colspan="11">No billing events yet.</td></tr>`;
+            if (financeEl("financeEventsBody")) financeEl("financeEventsBody").innerHTML = rows.map((event) => {
+                const canInvoice = event.status === "approved" && !event.invoiceId;
+                const approve = event.status === "pending" && !event.invoiceId
+                    ? ` <button type="button" class="btn ghost mini" data-finance-event-approve="${attr(event.id)}">Approve</button>` : "";
+                return `<tr><td><input type="checkbox" aria-label="Select billing event" data-finance-event-select value="${attr(event.id)}" ${canInvoice ? "" : "disabled"}></td><td>${esc(formatDate(event.activityDate))}</td><td>${esc(event.customerId)}</td><td>${esc(event.activityType)}</td><td>${esc(event.chargeType)}</td><td>${esc(formatDecimal(event.quantity))}</td><td>${esc(money(event.unitRate))}</td><td>${esc(money(event.amount))}</td><td>${esc(event.status)}${approve}</td><td>${esc(event.invoiceId || "-")}</td><td>${esc([event.sourceModule, event.sourceReference].filter(Boolean).join(" | ") || "-")}</td></tr>`;
+            }).join("") || `<tr><td colspan="11">No billing events yet.</td></tr>`;
+            if (financeEl("financeSelectAllEvents")) financeEl("financeSelectAllEvents").checked = false;
         }
 
         function renderFinanceInvoices() {
@@ -21300,8 +21310,32 @@
             } catch (error) { showMessage(financeEl("financeMessage"), error.message, "error"); }
         }
 
+        async function approveFinanceBillingEvent(button) {
+            const id = button.dataset.financeEventApprove;
+            if (!id || button.disabled) return;
+            button.disabled = true;
+            try {
+                const response = await requestJson(`/api/billing-finance/billing-events/${encodeURIComponent(id)}/status`, {
+                    method: "POST", body: JSON.stringify({ status: "approved" })
+                });
+                if (String(response?.event?.id) !== id || response.event.status !== "approved") {
+                    throw new Error("The server did not confirm approval. Refresh and review the billing event.");
+                }
+                financeState.billingEvents = (financeState.billingEvents || []).map((event) =>
+                    String(event.id) === id ? response.event : event);
+                const checkbox = button.closest("tr")?.querySelector("[data-finance-event-select]");
+                if (checkbox) checkbox.disabled = Boolean(response.event.invoiceId);
+                button.parentElement.textContent = "approved";
+                showMessage(financeEl("financeMessage"), "Billing event approved.", "success");
+            } catch (error) {
+                showMessage(financeEl("financeMessage"), error.message, "error");
+            } finally {
+                button.disabled = false;
+            }
+        }
+
         async function createFinanceInvoiceFromEvents() {
-            const ids = [...document.querySelectorAll("[data-finance-event-select]:checked")].map((box) => box.value);
+            const ids = [...document.querySelectorAll("[data-finance-event-select]:enabled:checked")].map((box) => box.value);
             if (!ids.length) return showMessage(financeEl("financeMessage"), "Select approved billing events first.", "error");
             try {
                 const payload = await requestJson("/api/billing-finance/invoices/from-events", { method: "POST", body: JSON.stringify({ billingEventIds: ids }) });
@@ -28648,7 +28682,8 @@
                             ? ` ${response.shortageInvestigationSkipped.length} hold move${response.shortageInvestigationSkipped.length === 1 ? "" : "s"} could not be completed safely.`
                             : "";
                         const shipmentActionText = currentOrder?.status === "STAGED" ? "Marked shipped" : "Shipping confirmation saved";
-                        const shipmentDetails = `${emailQueuedNote}${shipmentWarningNote}${investigationMoveNote}${investigationSkipNote}`;
+                        const billingNotes = (response?.billingExceptions || []).map((exception) => exception.message).filter(Boolean);
+                        const shipmentDetails = `${emailQueuedNote}${shipmentWarningNote}${investigationMoveNote}${investigationSkipNote}${billingNotes.length ? ` Billing: ${billingNotes.join(" ")}` : ""}`;
                         const savedOrder = applyPortalOrderUpdate(
                             response?.order,
                             buildWarehouseActionConfirmation(shipmentActionText, response?.order, orderId, shipmentDetails),

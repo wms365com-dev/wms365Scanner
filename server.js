@@ -3569,6 +3569,18 @@ app.post("/api/billing-finance/billing-events/:id/status", async (req, res, next
         const status = normalizeBillingFinanceStatus(req.body?.status);
         if (!eventId || !status) throw httpError(400, "A billing event and status are required.");
         const result = await withTransaction(async (client) => {
+            const existing = (await client.query(
+                "select * from billing_events where id = $1 for update", [eventId]
+            )).rows[0];
+            if (!existing) throw httpError(404, "Billing event was not found.");
+            await assertBillingFinanceCustomerAccess(client, req.appUser, existing.customer_id || existing.account_name);
+            if (normalizeBillingFinanceStatus(existing.status) === status) return mapBillingFinanceEventRow(existing);
+            if (existing.invoice_id || normalizeBillingFinanceStatus(existing.status) === "invoiced") {
+                throw httpError(409, "This billing event is already on an invoice.");
+            }
+            if (status === "approved" && normalizeBillingFinanceStatus(existing.status) !== "pending") {
+                throw httpError(409, "Only pending billing events can be approved.");
+            }
             const updated = await client.query(
                 `
                     update billing_events
@@ -7687,6 +7699,7 @@ app.post("/api/admin/portal-orders/:id/status", requireMobileWorkerAction(), asy
             order,
             shipmentEmailQueued,
             storeShipmentConfirmationQueued,
+            billingExceptions: order.billingExceptions || [],
             shipmentQuantityWarnings: order.shipmentQuantityWarnings || [],
             shortageInvestigationMoves: order.shortageInvestigationMoves || [],
             shortageInvestigationSkipped: order.shortageInvestigationSkipped || [],
@@ -13720,7 +13733,7 @@ async function createPortalInboundBillingEvents(client, inbound, options = {}) {
     return created;
 }
 
-async function createPortalOrderBillingEvents(client, order) {
+async function createPortalOrderBillingEvents(client, order, { billingExceptions } = {}) {
     if (!order?.id || !order?.accountName) return [];
 
     let unitQuantity = 0;
@@ -13759,6 +13772,8 @@ async function createPortalOrderBillingEvents(client, order) {
             reference,
             serviceDate,
             note: `Auto-created when portal order ${sourceRef} was shipped.`,
+            requirePositiveRate: true,
+            billingExceptions,
             eventKey: `ORDER:${order.id}:${suffix || feeCode}`
         });
         if (line) created.push(line);
@@ -13809,6 +13824,13 @@ async function createPortalOrderBillingEvents(client, order) {
     const labourHours = Math.max(0, Number(order.outboundLabourHours ?? order.outbound_labour_hours) || 0);
     if (labourHours > 0) await pushCreated("SPECIAL_LABOUR", labourHours, "SPECIAL_LABOUR");
 
+    if (!created.length && billingExceptions?.length === 0) {
+        billingExceptions.push({
+            code: "MISSING_BILLING_RATE",
+            feeCode: null,
+            message: "No enabled positive company fee applies to this shipment. No charge was posted."
+        });
+    }
     return created;
 }
 
@@ -32629,7 +32651,13 @@ async function savePortalShippingConfirmation(client, order, rawConfirmation, ap
 
     const updatedOrder = await getPortalOrderById(client, order.id, order.accountName);
     if (transitionToShipped) {
-        updatedOrder.billingEventsCreated = await createPortalOrderBillingEvents(client, updatedOrder);
+        const billingExceptions = [];
+        updatedOrder.billingEventsCreated = await createPortalOrderBillingEvents(client, updatedOrder, { billingExceptions });
+        if (billingExceptions.length) {
+            updatedOrder.billingExceptions = billingExceptions;
+            await insertActivity(client, "billing", `Shipment billing needs review for ${updatedOrder.orderCode}`,
+                [updatedOrder.accountName, ...billingExceptions.map((exception) => exception.message)].join(" | "));
+        }
     }
     await insertActivity(
         client,
@@ -44810,11 +44838,11 @@ function mapBillingFinanceEventRow(row) {
         activityDate: normalizeDateOnly(row.activity_date || row.service_date),
         sourceModule: row.source_module || row.source_type || "",
         sourceReference: row.source_reference || row.source_ref || "",
-        activityType: row.activity_type || "",
+        activityType: row.activity_type || (row.source_type === "OUTBOUND_ORDER" ? "Order shipped" : ""),
         chargeType: row.charge_type || row.fee_code || "",
         description: row.description || row.fee_name || "",
         quantity: Number(row.quantity || 0),
-        unitRate: Number(row.unit_rate || row.rate || 0),
+        unitRate: Number((row.source_type === "OUTBOUND_ORDER" ? row.rate : (row.unit_rate ?? row.rate)) || 0),
         amount: Number(row.amount || 0),
         taxCode: row.tax_code || "HST_ON",
         status: normalizeBillingFinanceStatus(row.status) || (normalizeText(row.status) === "OPEN" ? "pending" : String(row.status || "").toLowerCase()),
@@ -45447,15 +45475,23 @@ async function saveBillingFinanceInvoice(client, input, appUser) {
 }
 
 async function createInvoiceFromBillingEvents(client, input, appUser) {
-    const ids = Array.isArray(input?.billingEventIds || input?.ids)
-        ? (input.billingEventIds || input.ids).map(toPositiveInt).filter(Boolean)
-        : [];
+    const selection = input?.billingEventIds || input?.ids;
+    const ids = Array.isArray(selection) ? [...new Set(selection.map(toPositiveInt))] : [];
     if (!ids.length) throw httpError(400, "Choose approved billing events first.");
-    const eventResult = await client.query("select * from billing_events where id = any($1::bigint[]) and status in ('OPEN','pending','approved') order by activity_date asc, id asc", [ids]);
-    if (!eventResult.rowCount) throw httpError(400, "No pending or approved billing events were found.");
+    if (ids.some((id) => !id)) throw httpError(400, "The billing event selection is invalid.");
+    const eventResult = await client.query(
+        "select * from billing_events where id = any($1::bigint[]) and invoice_id is null and status in ('OPEN','pending','approved') order by id for update",
+        [ids]
+    );
+    if (eventResult.rowCount !== ids.length) {
+        throw httpError(409, "One or more billing events are no longer available to invoice. Refresh and review the selection.");
+    }
     const customerIds = [...new Set(eventResult.rows.map((row) => normalizeText(row.customer_id || row.account_name)).filter(Boolean))];
     if (customerIds.length !== 1) throw httpError(400, "Create one invoice per customer.");
     await assertBillingFinanceCustomerAccess(client, appUser, customerIds[0]);
+    if (eventResult.rows.some((row) => normalizeText(row.customer_id || row.account_name) !== customerIds[0] || !(Number(row.quantity) > 0))) {
+        throw httpError(409, "Every selected billing event must have a customer and a positive quantity.");
+    }
     const profile = (await client.query("select * from customer_billing_profiles where account_name = $1 limit 1", [customerIds[0]])).rows[0] || {};
     const invoice = await saveBillingFinanceInvoice(client, {
         customerId: customerIds[0],
@@ -45466,17 +45502,23 @@ async function createInvoiceFromBillingEvents(client, input, appUser) {
         currency: profile.currency || "CAD",
         status: "draft",
         notes: input?.notes || "Created from approved warehouse billing events.",
-        lines: eventResult.rows.map((row) => ({
+        lines: eventResult.rows.sort((left, right) =>
+            normalizeDateOnly(left.activity_date || left.service_date).localeCompare(normalizeDateOnly(right.activity_date || right.service_date))
+        ).map((row) => ({
             billingEventId: row.id,
             description: row.description || row.fee_name || row.charge_type || row.fee_code,
             chargeType: row.charge_type || row.fee_code,
             quantity: row.quantity,
-            unitRate: row.unit_rate || row.rate,
+            unitRate: row.source_type === "OUTBOUND_ORDER" ? row.rate : (row.unit_rate ?? row.rate),
             taxCode: row.tax_code || "HST_ON",
             amount: row.amount
         }))
     }, appUser);
-    await client.query("update billing_events set status = 'invoiced', invoice_id = $2, invoice_number = $3, invoiced_at = now(), updated_at = now() where id = any($1::bigint[])", [ids, invoice.id, invoice.invoiceNumber]);
+    const linked = await client.query(
+        "update billing_events set status = 'invoiced', invoice_id = $2, invoice_number = $3, invoiced_at = now(), updated_at = now() where id = any($1::bigint[]) and invoice_id is null",
+        [ids, invoice.id, invoice.invoiceNumber]
+    );
+    if (linked.rowCount !== ids.length) throw httpError(409, "The selected billing events changed during invoicing.");
     return invoice;
 }
 
@@ -48094,6 +48136,7 @@ module.exports = {
     sanitizePortalInboundReceivingInput,
     createPortalInboundBillingEvents,
     createPortalOrderBillingEvents,
+    createInvoiceFromBillingEvents,
     getCompanyBillingAutomationPolicy,
     getWarehouseBillingActivityServiceDate,
     shouldSendWarehouseBillingActivityEmail,

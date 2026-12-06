@@ -52,6 +52,9 @@ const financeState = {
 
 test("Billing & Accounting module exposes Zoho replacement surfaces", async ({ page }) => {
   let server;
+  const testFinanceState = structuredClone(financeState);
+  testFinanceState.billingEvents.push({ ...testFinanceState.billingEvents[0], id: "2", status: "pending", sourceReference: "TEST-ORDER-BILLING", activityType: "Order shipped" });
+  let financeReads = 0;
   const indexHtml = fs.readFileSync(path.resolve("index.html"), "utf8");
   const serverState = {
       inventory: [],
@@ -73,7 +76,27 @@ test("Billing & Accounting module exposes Zoho replacement surfaces", async ({ p
     };
     if (url.pathname === "/api/version") return json({ build: { label: "audit" } });
     if (url.pathname === "/api/state") return json(serverState);
-    if (url.pathname === "/api/billing-finance") return json(financeState);
+    if (url.pathname === "/api/billing-finance") { financeReads++; return json(testFinanceState); }
+    if (req.method === "POST" && url.pathname === "/api/billing-finance/billing-events/2/status") {
+      testFinanceState.billingEvents[1].status = "approved";
+      return json({ success: true, event: testFinanceState.billingEvents[1] });
+    }
+    if (req.method === "POST" && url.pathname === "/api/billing-finance/invoices/from-events") {
+      const data = [];
+      req.on("data", (chunk) => data.push(chunk));
+      req.on("end", () => {
+        const payload = JSON.parse(Buffer.concat(data).toString());
+        if (JSON.stringify(payload.billingEventIds) !== '["2"]') {
+          res.writeHead(400, { "content-type": "application/json" });
+          res.end(JSON.stringify({ error: "Unexpected billing selection" }));
+          return;
+        }
+        const invoice = { ...testFinanceState.invoices[0], id: "2", invoiceNumber: "INV-TEST-SHIPMENT", status: "draft" };
+        testFinanceState.invoices.push(invoice);
+        return json({ success: true, invoice });
+      });
+      return;
+    }
     if (url.pathname.startsWith("/api/billing-finance/reports/")) return json({ success: true, report: { title: "Profit & Loss", columns: ["Metric", "Amount"], rows: [["Revenue", 850], ["Expenses", 1356], ["Net Profit", -506]] } });
     if (url.pathname === "/api/billing-finance/export") return json({ success: true, export: { filename: "audit.csv", mimeType: "text/csv", content: "Metric,Amount\nRevenue,850" } });
     res.writeHead(200, { "content-type": "text/html" });
@@ -101,6 +124,17 @@ test("Billing & Accounting module exposes Zoho replacement surfaces", async ({ p
 
     await expect(page.locator("#financeRevenueMonth")).toContainText("$8,500.00");
     await expect(page.locator("#financeTopCustomersBody")).toContainText("Demo 3PL Customer");
+
+    await page.locator('[data-finance-tab="events"]').click();
+    const pending = page.locator("#financeEventsBody tr").filter({ hasText: "TEST-ORDER-BILLING" });
+    await expect(pending.getByRole("checkbox")).toBeDisabled();
+    const readsBeforeApproval = financeReads;
+    await pending.getByRole("button", { name: "Approve", exact: true }).click();
+    await expect(pending.getByRole("checkbox")).toBeEnabled();
+    expect(financeReads).toBe(readsBeforeApproval);
+    await pending.getByRole("checkbox").check();
+    await page.getByRole("button", { name: "Invoice Approved Events" }).click();
+    await expect(page.locator("#financeInvoicesBody")).toContainText("INV-TEST-SHIPMENT");
 
     await page.locator('[data-finance-tab="invoices"]').click();
     await expect(page.locator("#financeInvoicesBody")).toContainText("INV-000001");

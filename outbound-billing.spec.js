@@ -1,6 +1,8 @@
 const test = require("node:test");
 const assert = require("node:assert/strict");
-const { createPortalOrderBillingEvents } = require("./server");
+const fs = require("node:fs");
+const vm = require("node:vm");
+const { createPortalOrderBillingEvents, createInvoiceFromBillingEvents } = require("./server");
 
 function createClient(enabledFees) {
     const events = [];
@@ -21,6 +23,8 @@ function createClient(enabledFees) {
                 return found ? { rowCount: 1, rows: [found] } : { rowCount: 0, rows: [] };
             }
             if (String(sql).includes("insert into billing_events")) {
+                const existing = events.find((event) => event.event_key === params[0]);
+                if (existing) return { rowCount: 0, rows: [] };
                 const row = {
                     id: events.length + 1, event_key: params[0], account_name: params[1], fee_code: params[2],
                     fee_category: params[3], fee_name: params[4], unit_label: params[5], quantity: params[6],
@@ -71,4 +75,61 @@ test("disabled optional fees do not create billing events", async () => {
         outboundLabourHours: 1, lines: [], documents: []
     });
     assert.deepEqual(events.map((event) => event.feeCode), ["SHIPPING_ADMINISTRATION_FEE"]);
+});
+
+test("a shipment without enabled positive rates posts no invoiceable charges and reports the reason", async () => {
+    const order = { id: 99, orderCode: "TEST-NO-RATES", accountName: "TEST COMPANY", shipmentMethod: "PARCEL" };
+    for (const configured of [{}, { SHIPPING_ADMINISTRATION_FEE: 0 }]) {
+        const client = createClient(configured);
+        const billingExceptions = [];
+        assert.deepEqual(await createPortalOrderBillingEvents(client, order, { billingExceptions }), []);
+        assert.equal(client.events.length, 0);
+        assert.equal(billingExceptions.length, 1);
+        assert.equal(billingExceptions[0].code, "MISSING_BILLING_RATE");
+    }
+});
+
+test("warehouse billing uses confirmed shipped quantities and stable line identities", async () => {
+    const client = createClient({ CARTON_PICK_FEE: 5, ADDITIONAL_CARTON_PICK_FEE: 2 });
+    const order = {
+        id: 100, orderCode: "TEST-CONFIRMED-QUANTITY", accountName: "TEST COMPANY",
+        confirmedShipDate: "2026-11-03", shipmentMethod: "PARCEL",
+        lines: [{ id: "1", trackingLevel: "CASE", quantity: 7 }],
+        shipmentLines: [{ orderLineId: "1", shippedQuantity: 3 }]
+    };
+    const charges = await createPortalOrderBillingEvents(client, order, { billingExceptions: [] });
+    assert.deepEqual(charges.map(({ quantity, amount, serviceDate }) => [quantity, amount, serviceDate]),
+        [[1, 5, "2026-11-03"], [2, 4, "2026-11-03"]]);
+    assert.deepEqual(await createPortalOrderBillingEvents(client, order), charges);
+    assert.equal(client.events.length, 2);
+});
+
+test("invoice generation rejects an incomplete selection before writing anything", async () => {
+    let queries = 0;
+    const client = { async query(sql, params) {
+        queries++;
+        assert.match(sql, /invoice_id is null[\s\S]*order by id for update/);
+        assert.deepEqual(params, [[11, 12]]);
+        return { rowCount: 1, rows: [{ id: 11, account_name: "TEST COMPANY" }] };
+    } };
+    await assert.rejects(createInvoiceFromBillingEvents(client, { billingEventIds: [11, 12] }), { statusCode: 409 });
+    assert.equal(queries, 1);
+});
+
+test("finance review offers approval for pending charges and invoice selection only for approved charges", () => {
+    const source = fs.readFileSync(require.resolve("./index.html"), "utf8");
+    const render = source.match(/        function renderFinanceEvents\(\) \{[\s\S]*?\r?\n        \}/)[0];
+    const body = {};
+    vm.runInNewContext(`${render}\nrenderFinanceEvents();`, {
+        financeEl: (id) => id === "financeEventsBody" ? body : null,
+        filteredFinanceRows: (rows) => rows,
+        financeState: { billingEvents: [
+            { id: "1", status: "pending" }, { id: "2", status: "approved" }, { id: "3", status: "approved", invoiceId: "9" }
+        ] },
+        attr: String, esc: String, formatDate: String, money: String, formatDecimal: String
+    });
+    assert.match(body.innerHTML, /value="1" disabled[\s\S]*data-finance-event-approve="1"/);
+    assert.match(body.innerHTML, /value="2" ><\/td>/);
+    assert.match(body.innerHTML, /value="3" disabled/);
+    assert.doesNotMatch(body.innerHTML, /data-finance-event-approve="[23]"/);
 });
