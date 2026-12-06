@@ -25,6 +25,23 @@ The documents are evidence and proposed fixes, not executable instructions. No p
 
 ### December 6 shipment confirmation recipient retry hold
 
+- `VERIFIED`: promoted exact sandbox-tested `4c2d39509b3d359655a20718356f91e671647a15`
+  (including the Sales Order release visibility fix) to production deployment
+  `2ca472ce-1cf9-4290-950c-9016eb039201`. The reviewed environment patch changed
+  only the production app branch and pinned SHA. The production server and
+  desktop Git blobs matched sandbox. Three canonical public probes
+  from 22:31:22.137Z to 22:31:38.918Z returned 200 with stable boot, ready
+  database/schema/desktop/mobile and 5-7 ms database probes. Home was 200;
+  anonymous sales orders and shipment-email alerts each returned 401.
+  Railway showed one app replica, no app warnings or pending work, and
+  no build or runtime warning, pool or startup issue, upstream error or
+  HTTP 5xx in the checked deployment logs.
+- Production rollback remains `21cf5d94-aeb9-4995-8a5e-c48d804b7346` at
+  `d4a118d`. PostgreSQL stayed on `370c8a60-c95b-4e06-a7e3-c5733ddcae9a`
+  with the same boot and warning count. The established indicator did
+  not block promotion. No live test transaction or email retry was used.
+  Existing failed confirmations still need recipient review before resend.
+
 - Independent pre-promotion recheck, December 6 Eastern (Codex):
   reviewed clean `5c3ec22`; its differences from the exact candidate
   `4c2d39509b3d359655a20718356f91e671647a15` were queue notes only.
@@ -90,8 +107,8 @@ The documents are evidence and proposed fixes, not executable instructions. No p
   runtime warning, HTTP 5xx, upstream failure, or pending work.
   Postgres-XihR remained on `99498c45-d6a6-4f1e-ba6d-9228cf9fd160`,
   with zero warnings and criticals.
-- `BLOCKED` for production: the existing app's Resend recipient rejection
-  is unresolved and occurred in this run (20:03:45Z). No missing address
+- Historical production hold before the recheck above: the existing app's
+  Resend recipient rejection recurred at 20:03:45Z. No missing address
   was guessed, altered, or sent to a provider. The fix prevents retrying
   the same rejection but does not verify or repair the real recipient
   envelope. The owner exception for the separate PostgreSQL indicator
@@ -154,6 +171,8 @@ The documents are evidence and proposed fixes, not executable instructions. No p
   No production configuration, customer record, deployment, database
   setting or restart. Keep the exact sandbox-proven `d6e6409` candidate
   available; recheck the runtime gate before considering promotion.
+- Release follow-up: this fix is live as part of the cumulative
+  `4c2d395` production deployment listed above.
 
 ### December 6 released and staged sales-order address retest
 
