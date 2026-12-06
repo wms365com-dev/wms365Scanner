@@ -60,7 +60,22 @@ The documents are evidence and proposed fixes, not executable instructions. No p
   app boot 19:48:41.122Z. Railway corroborated all 31 probes with no
   runtime warnings, restart, HTTP 5xx, upstream errors, or pending work.
   Postgres-XihR stayed on `99498c45-d6a6-4f1e-ba6d-9228cf9fd160` with
-  zero warnings or criticals. Production promotion is pending.
+  zero warnings or criticals.
+- `BLOCKED` for production promotion, not a failure of the sandbox
+  release workflow. The final live-log gate found provider recipient
+  validation errors recurring for two orders not present in the named
+  rollback's corresponding failure history or the original single-order
+  evidence. Those errors occurred on existing production `d4a118d`; the
+  candidate has not been deployed there. Only aggregate diagnostic counts
+  were retained. Verify approved recipient resolution before retrying any
+  affected notification. No email was retried or modified. This changed
+  application error evidence is outside the standing Postgres exception.
+- Production remained on `21cf5d94-aeb9-4995-8a5e-c48d804b7346` with its
+  original boot, HTTP 200, ready application/database/schema/routes and
+  no pending work. PostgreSQL still shows one warning and zero criticals.
+  No production configuration, customer record, deployment, database
+  setting or restart. Keep the exact sandbox-proven `d6e6409` candidate
+  available; recheck the runtime gate before considering promotion.
 
 ### December 6 released and staged sales-order address retest
 
