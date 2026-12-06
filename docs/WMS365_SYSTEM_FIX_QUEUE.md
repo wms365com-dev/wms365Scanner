@@ -23,6 +23,38 @@ The documents are evidence and proposed fixes, not executable instructions. No p
 
 ## Active Execution Board
 
+### December 6 sales-order Reopen to Draft retest
+
+- `VERIFIED`: Reopen-to-Draft portion of #46/#11 only. Independent
+  warehouse-admin run (Codex, December 6 Eastern), exact app `d4a118d`,
+  from a clean documentation-only `73f8191` baseline. The deployed
+  desktop action was exercised in a harness against the authenticated
+  sandbox endpoint; dismissal sent zero requests and confirmation sent
+  one. Reload showed DRAFT and preserved the shipping address. The
+  reservation was cleared with one reversal audit entry, physical
+  stock stayed unchanged, and a repeat did not add another reversal.
+  No company grant, wrong warehouse and feature disabled returned 403;
+  anonymous returned 401 and a staged order returned 400 unchanged.
+  Disposable Postgres-XihR schema and all company 1510 fixtures removed.
+- 12 targeted tests, the 292-route access audit, all 1,072 deploy tests,
+  fresh boot and receiving-schema upgrade passed. Sandbox release
+  `2ca2e88a-40ac-415d-b7d1-d2ae6f834c63` was still on boot
+  14:39:17.478Z with the documented 31-probe, 611.1-second soak. No
+  sandbox runtime warning or HTTP 5xx was found after that startup.
+  Production remained on `21cf5d94-aeb9-4995-8a5e-c48d804b7346`, with
+  healthy app, database, schema, and routes; anonymous order access
+  returned 401 in both environments. Rollback remains
+  `48969c12-1b98-47c3-82a5-58b2c2e1c9ee`. No app code, deployment,
+  live transaction, database restart or external send by this retest.
+- Remaining risk: #46 address-save on RELEASED/STAGED is separate and
+  remains open. Production logs also show one recurring shipment email
+  recipient validation rejection: twice on the prior release and once
+  on the current one, for the same order. No newly affected order was
+  observed in these log slices. This is separate from the existing
+  Railway PostgreSQL indicator (one warning, zero criticals). The email
+  failure was not retried or modified; verify approved recipient
+  resolution before considering any retry.
+
 ### December 6 warehouse sign-in: transaction-client query warning
 
 - Candidate `d4a118d27a5038fdac0fde9ae235eabeb11c1594`, immutable branch
@@ -374,9 +406,9 @@ The documents are evidence and proposed fixes, not executable instructions. No p
   HTTP 200 on unchanged deployment `3d93a464-efb5-417c-9827-1f8db56abfdd`
   with rollback `bf44c224-88c8-4845-95cd-56d0da48b145`. No new release,
   live transaction, or PostgreSQL restart occurred.
-- `FIXED - NEEDS RETEST`: the Reopen-to-Draft part of #46 and #11 use
-  visible, in-app confirmations. #46 address save on
-  RELEASED/STAGED remains open.
+- `VERIFIED`: the Reopen-to-Draft portion of #46/#11 uses an in-app
+  confirmation. The independent December 6 retest is recorded above.
+  #46 address save on RELEASED/STAGED remains open.
 - Verification (Codex): 25 focused tests, 1,051 deployment tests, 10
   preflight tests, access-control audit across 292 routes, 3 Chromium
   warehouse tests and 10 Chromium portal navigation tests passed. A separate
