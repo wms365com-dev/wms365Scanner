@@ -23,6 +23,50 @@ The documents are evidence and proposed fixes, not executable instructions. No p
 
 ## Active Execution Board
 
+### December 5 builder work file: BOL shipment type
+
+- Source: `builder-work-file-2026-12-05.md`, tested against `a8b5af1`.
+  Candidate `27905745b89f8e203c7992fe59ebfc27f2fe8bd5` on exact branch
+  `codex/release-2790574` fixes the #28 shipment-method change. BOL
+  preparation leaves order and shipment methods and stages unchanged.
+  The staged freight form displays the saved type; Parcel continues to
+  use a shipping label and tracking. Shipment and order audit entries
+  remain in place.
+- Local checks: 51 focused tests, access-control audit (292 routes), 10
+  preflight tests and all 1,061 deployment tests passed on the same
+  commit. One initial local run failed to complete the inbound-pallet
+  billing spec; its 13 isolated tests and the full rerun passed. Railway
+  build ran 1,061 tests: 1,058 passed, 3 skipped, none failed. Both
+  Railway plans had zero additions or destructions and were not applied.
+- Exact isolated sandbox deployment `f7ba4b43-e944-4742-a8e2-f49bf7067a85`.
+  Fresh schema boot and legacy receiving upgrade passed. An authenticated
+  company 1510 warehouse admin generated and read a staged LTL BOL PDF.
+  Type override returned 409, a Parcel parent with a stale freight
+  shipment returned 400 on preparation and 409 on PDF, and unauthorized
+  company or warehouse access returned 403. Rejected requests left the
+  shipment unchanged. Sales and PO Save retests passed with no inventory
+  or receipt posting. #46 API retest accepted the reported `L1L 1L1` for
+  Canada and rejected a US ZIP for that Canadian destination. Sandbox
+  fixtures were removed and no external effects occurred.
+- Named rollback: production `502ba4f0-deb7-44cf-8105-7460f9fc99e1`,
+  sandbox `cfa4ec7b-696d-41b4-9bf9-2e249e6dfa3c` (both `a8b5af1`).
+- Soak passed on December 6 UTC (December 5 Eastern, Codex): 31 ready
+  probes from 02:44:08.566Z through 02:54:17.579Z; Railway recorded 32
+  healthy probes in that interval, no HTTP 5xx or upstream failures,
+  no runtime warnings, and one unchanged app boot at 02:42:56.139Z.
+  Postgres-XihR remained on `99498c45-d6a6-4f1e-ba6d-9228cf9fd160`.
+  Prepromotion production readiness and rollback identity passed.
+  The known Postgres indicator remained at one warning, zero criticals;
+  the read-only preflight confirmed the previous database boot, zero
+  lock waiters and only canonical methods on staged shipments.
+- Remaining: #28 Parcel and PICKED BOL support, per-line weight, carrier
+  choices, pallet/weight prefill and shortage-note acceptance. Stage 5
+  rated warehouse shipment to invoice, portal activation/Orders,
+  inbound #47 and the speed/robustness acceptance run remain open.
+  The observed production shipment-confirmation BCC rejection predates
+  this candidate and remains open; no recipients, mail queues or
+  notification settings were changed.
+
 ### December 5 sales and purchase order save controls
 
 - Candidate `a8b5af17de23689db078b3fe5f42f3fa5174d4ad`, immutable branch
