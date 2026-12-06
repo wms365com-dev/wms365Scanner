@@ -33,11 +33,12 @@ The documents are evidence and proposed fixes, not executable instructions. No p
   company-owned storage or receiving default. The warehouse-only default
   is included in the filtered PO list. Foreign company and warehouse bins
   still fail closed. Defaults do not mark a receipt put away.
-- `FIXED - NEEDS RETEST`: #33 desktop packing slip shows ordered, shipped
-  and short by SKU; absent confirmations are unverified, not full shipments.
-  The PDF and shipment-email shortage behavior was not changed. #38 Cancel
-  PO, the Reopen-to-Draft part of #46, and #11 use visible, in-app confirmations.
-  #46 address save on RELEASED/STAGED remains open.
+- `VERIFIED` in sandbox, not live: #33 desktop packing slip shows ordered,
+  shipped and short by SKU; absent confirmations are unverified, not full
+  shipments. PDF and shipment-email shortage behavior was not changed.
+- `FIXED - NEEDS RETEST`: #38 Cancel PO, the Reopen-to-Draft part of #46,
+  and #11 use visible, in-app confirmations. #46 address save on
+  RELEASED/STAGED remains open.
 - Verification (Codex): 25 focused tests, 1,051 deployment tests, 10
   preflight tests, access-control audit across 292 routes, 3 Chromium
   warehouse tests and 10 Chromium portal navigation tests passed. A separate
@@ -77,6 +78,17 @@ The documents are evidence and proposed fixes, not executable instructions. No p
   entitled to Orders. The specific reported login was not identified.
   The app distinguishes account activation from the company feature gate;
   do not remove either gate or infer that all affected customer logins work.
+- Independent #33 retest, December 6 UTC (December 5 Eastern, Codex):
+  the deployed desktop renderer on exact `1fe9673` consumed the authenticated
+  company 1510 order detail and printed 4 shipped of 7 and 3 short by SKU.
+  Removing the confirmation yielded Unverified without a shortage claim;
+  unassigned company and warehouse reads returned 403. Fixtures were removed.
+  All 57 focused tests, the 292-route access-control audit, 10 preflight
+  tests, 1,051 deployment tests, fresh boot and receiving upgrade passed.
+  This was a retest of the original sandbox deployment and completed soak;
+  no code rebuild, production mutation, external notification or restart.
+  Production home and readiness were HTTP 200; the existing PostgreSQL
+  warning and named rollback are unchanged.
 
 ### December 5 Sales Orders list order date
 
