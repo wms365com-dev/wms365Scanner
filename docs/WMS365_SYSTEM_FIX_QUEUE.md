@@ -23,6 +23,36 @@ The documents are evidence and proposed fixes, not executable instructions. No p
 
 ## Active Execution Board
 
+### December 6 receiving destination and draft retest (#22)
+
+- `VERIFIED` for saving and reopening the receiving draft and applying
+  the explicit receiving destination. Clean reviewed `1a0f7ba` differs
+  only in queue notes from deployed app `4c2d39509b3d359655a20718356f91e671647a15`.
+  The original destination fix `ebf3182` is in its history.
+- Chromium at desktop and mobile widths rendered and exercised the
+  actual receiving-entry renderer, collector and Save action with a
+  synthetic transport. The exact company/warehouse default won over
+  unrelated assignments; saving used PUT with only the receiving draft.
+  Reopen restored the chosen bin and quantity, and an injected
+  wrong-warehouse bin sent no request. No browser page errors.
+- On exact sandbox deployment `c527239f-cd0c-4794-b16f-efc7b6ee46b0`,
+  a restricted warehouse worker in company 1510 saved staging and
+  direct-putaway drafts and reopened the latter with no stock or charge
+  posted. Unassigned-company save returned 403; a wrong-warehouse
+  draft returned 400 and wrong-warehouse posting 409. With an explicit
+  valid line bin and an unrelated header fallback, receipt posted two
+  units only to the assigned receiving bin. Scratch Postgres-XihR
+  fixtures were removed; all external effects remained disabled.
+- Eleven focused tests, 12 access controls across 292 routes, all
+  1,078 deploy tests, eight fresh-schema controls and the receiving
+  upgrade passed. Sandbox and production health were HTTP 200; sandbox
+  remained on the original 609.6-second soak boot with no new warning,
+  restart or proxy 5xx. Production stayed on `2ca472ce-1cf9-4290-950c-9016eb039201`;
+  app rollback remains `21cf5d94-aeb9-4995-8a5e-c48d804b7346`.
+  The production PostgreSQL indicator stayed at one warning, zero criticals.
+  No new app deployment, production transaction or restart. The integrated
+  warehouse screen was not exercised; the intermittent report stays open.
+
 ### December 6 shipment confirmation recipient retry hold
 
 - `VERIFIED`: promoted exact sandbox-tested `4c2d39509b3d359655a20718356f91e671647a15`
