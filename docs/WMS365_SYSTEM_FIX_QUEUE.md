@@ -23,6 +23,42 @@ The documents are evidence and proposed fixes, not executable instructions. No p
 
 ## Active Execution Board
 
+### December 5 sales and purchase order save controls
+
+- Candidate `a8b5af17de23689db078b3fe5f42f3fa5174d4ad`, immutable branch
+  `codex/release-a8b5af1`. A warehouse admin can save a corrected ship-to
+  on a released or staged sales order without changing allocations. Stale
+  saves, completed shipments, booked routing, and existing tracking or
+  shipping documents fail closed. Line or quantity changes still use the
+  draft and release workflow.
+- Submitted and checked-in purchase orders have separate Save Purchase
+  Order Details and Save Receiving Entry controls. Neither posts a receipt
+  or changes the order lines. Expected date cannot change after check-in or
+  with an active appointment. Warehouse and record version are checked.
+- Also corrected stage BOL validation against the full loaded order,
+  kept released orders open after release, made the duplicate Cancel Order
+  control use the in-app confirmation, and prevented stale inventory search
+  counts. The BOL change does not add parcel or pre-stage BOL support.
+- Local gates: 41 focused tests, 292-route access-control audit, 10
+  preflight and 1,058 deployment tests passed. Chromium verified the two
+  save actions at desktop and mobile widths using synthetic responses; 3
+  warehouse visual checks and 10 portal navigation checks also passed.
+  Railway config plans were nondestructive and were not applied.
+- Isolated sandbox deployment `cfa4ec7b-696d-41b4-9bf9-2e249e6dfa3c`
+  matched the exact application. Fresh schema and legacy receiving upgrade
+  passed. Authenticated warehouse admin in company 1510 saved and reloaded
+  released and staged ship-to corrections with unchanged allocation,
+  generated and read the staged BOL PDF, and saved PO details and receiving
+  drafts independently on submitted and checked-in POs, without any stock
+  or receipt posting. Wrong-company, wrong-warehouse and stale updates
+  were denied. An assigned worker could read but not use either admin
+  save. Fixtures were removed and the test feature flags restored; no
+  external effects occurred.
+- Sandbox rollback: `4cb4eeee-c06d-451b-8a9d-8bf1ef0ed634` (`1fe9673`).
+  Named production rollback: `7ba64c8f-2fd2-432e-a5a1-fcb7ac189642`
+  (`1fe9673`). Promotion requires the full healthy soak and the standing
+  warning exception covers only the known production Postgres indicator.
+
 ### December 5 builder retest, first batch
 
 - Source: the December 5 builder build list, tested against production ref
