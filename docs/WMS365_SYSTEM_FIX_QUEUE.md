@@ -25,9 +25,10 @@ The documents are evidence and proposed fixes, not executable instructions. No p
 
 ### December 7 builder report: Ship-To, Expense Save, and Parcel BOL
 
-- `VERIFIED` in customer-sandbox; not promoted to production. Exact
-  commit `9397ee74c4cd59f6519163ae06f3c371d5874a5e` on immutable
-  `codex/release-9397ee7`, deployed as
+- `VERIFIED` in customer-sandbox and promoted to production as
+  `4ec8e082-c776-4a27-9fc4-82f6ce215d98`. Exact commit
+  `9397ee74c4cd59f6519163ae06f3c371d5874a5e` on immutable
+  `codex/release-9397ee7`, verified in sandbox deployment
   `c51a0c3f-3d9c-4744-8562-94e2b8ee2895`. Browser UI retains the
   previously verified Parcel BOL progress fix (#49).
 - #46: an authenticated warehouse admin of designated company 1510
@@ -60,8 +61,19 @@ The documents are evidence and proposed fixes, not executable instructions. No p
   warnings, HTTP 5xx or upstream errors. Postgres-XihR stayed on
   `99498c45-d6a6-4f1e-ba6d-9228cf9fd160`. Named sandbox rollback
   `23f726d1-d131-4a13-96dd-e9f7e05faa06` (`f81e588`); production
-  rollback target `7b2f26b6-8cf0-405b-9e2e-26001ae6549e` (`04e2077`)
-  remained live and healthy. No database restart or production write.
+  rollback target `7b2f26b6-8cf0-405b-9e2e-26001ae6549e` (`04e2077`).
+- Production verification, December 7 UTC: Railway ran 1,098 tests
+  (1,095 passed, three skipped, none failed). The deployed server and
+  desktop hashes matched the verified sandbox artifact. Three
+  read-only checks from 14:03:05.251Z to 14:03:17.772Z returned home
+  and readiness 200 and signed-out state 401, with unchanged app boot
+  14:00:11.564Z. The first probe harness used one timeout across all
+  rounds; distinct deadlines passed, with no Railway HTTP or readiness
+  failure, runtime warning or upstream errors. Production PostgreSQL
+  stayed on `370c8a60-c95b-4e06-a7e3-c5733ddcae9a`, November 23 boot,
+  zero lock waiters and the same one-warning/zero-critical indicator.
+  App source only was changed. No customer transaction, database
+  setting change, or PostgreSQL restart.
 - Still open: the report's billing setup, affected portal login,
   shipment email, inbound entry validation and freight BOL remainder.
 
