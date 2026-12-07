@@ -23,6 +23,32 @@ The documents are evidence and proposed fixes, not executable instructions. No p
 
 ## Active Execution Board
 
+### December 7 Move Stock into an occupied bin (#23)
+
+- `VERIFIED` in customer-sandbox only. Candidate
+  `e8c05ec847ca6e1697b5a1fcb4a436fe515f8cca` on
+  `codex/release-e8c05ec`; sandbox deployment
+  `6ba382e1-e175-42e3-b5ac-59e60c98b020`. Named sandbox rollback:
+  `b940e79f0cf597c707b2e78edfa451419595f85b`, deployment
+  `7dd50fe7-ced7-44ea-99f3-8dcd3c7145bf`.
+- The authenticated company 1510 warehouse-worker test transferred three
+  unallocated pallets into an occupied bin. Matching SKU, lot and expiry
+  merged; a different lot and a different expiry remained separate.
+  Source and destination reservations stayed unchanged. A mismatched
+  tracking unit returned 409 without mutation, an over-available move
+  returned 400, and an unassigned company, warehouse or role returned
+  403. An identical retry added no move or ledger records. The sandbox
+  schema was removed and external effects were disabled.
+- Desktop and 390px Chromium verified the Inventory Lookup action,
+  exact row prefill and one transfer submission; desktop also verified
+  Adjust & Move. All 16 focused tests, the access-control audit, all
+  1,106 deployment tests, fresh boot and receiving upgrade passed.
+- Codex verified 31 ready probes from 19:21:40.917Z to 19:31:47.351Z
+  (606 seconds), with no restart, runtime warning or HTTP 5xx in the
+  reviewed sandbox logs. The sandbox PostgreSQL deployment was unchanged.
+  No production deployment or stock change. The separate Shopify
+  authorization hold remains outside this change's scope.
+
 ### December 7 sales-order draft pallet retest (#48)
 
 - `VERIFIED` for freight draft persistence; parcel entry remains
