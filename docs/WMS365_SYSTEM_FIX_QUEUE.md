@@ -23,6 +23,29 @@ The documents are evidence and proposed fixes, not executable instructions. No p
 
 ## Active Execution Board
 
+### December 7 sales-order picker bin-scope retest (#55)
+
+- `REOPENED`: independently reproduced one failure case from the current
+  Build Report. The report reference `9397EE74` matches production; the
+  reviewed sandbox application is `774b4d5`, deployment
+  `d5536083-35cf-4db0-9266-9dc253b289e2`.
+- In isolated Postgres-XihR, the scoped company 1510 warehouse worker
+  received 9 available cases for a pickable bin assigned to the warehouse
+  but named without its code prefix, 8 in a prefixed storage bin, and 0
+  in receiving. The unassigned company could not see those fixtures;
+  unassigned warehouse access was 403. External effects were off and
+  the disposable schema was removed.
+- Chromium exercised the exact committed desktop code for both builds
+  with synthetic state. Inventory Lookup showed the 9 available cases,
+  but the Sales Order picker excluded the assigned bin because of its
+  prefix. The canonical storage bin appeared; receiving stock did not.
+  This confirms a failure mode; the original tester bin assignment and
+  the several reported quantity differences remain unverified. Future
+  repair must align picker and allocator scope without widening access.
+- Retest only: no application change, production promotion, test data in
+  production, or restart. Production and sandbox readiness both passed;
+  the sandbox boot and Shopify authorization hold were unchanged.
+
 ### December 7 warehouse session activity lock contention
 
 - Production incident: 6 authenticated GET requests returned 500 at
