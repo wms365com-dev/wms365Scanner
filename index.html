@@ -24696,12 +24696,13 @@
             if (ui.saveAndGenerateOrderBolBtn) ui.saveAndGenerateOrderBolBtn.disabled = true;
             ui.orderBolModal.classList.remove("hidden");
             ui.orderBolModal.setAttribute("aria-hidden", "false");
+            const progressMessage = "Checking the staged shipment and BOL details...";
             try {
                 return await runActionWithFeedback({
                     button: actionButton,
                     busyLabel: "Checking...",
                     messageElement: ui.orderBolMessage,
-                    progressMessage: "Checking the staged shipment and BOL details..."
+                    progressMessage
                 }, async () => {
                     const order = await requestPortalOrderDetail(orderId);
                     if (currentOrderBolOrderId !== String(orderId)) return null;
@@ -24716,6 +24717,7 @@
                         ui.orderBolRequirements.textContent = "Use the shipping label and tracking for this parcel shipment. A freight BOL is not available.";
                         ui.orderBolRequirements.classList.add("error");
                         ui.orderBolShipmentFields.innerHTML = "";
+                        clearMessageIfCurrent(ui.orderBolMessage, progressMessage);
                         return null;
                     }
                     ui.orderBolMeta.textContent = order.warehouseShipments.length > 1
