@@ -23,6 +23,30 @@ The documents are evidence and proposed fixes, not executable instructions. No p
 
 ## Active Execution Board
 
+### December 7 sales-order draft pallet retest (#48)
+
+- `VERIFIED` for freight draft persistence; parcel entry remains
+  `REOPENED`. On exact sandbox app `b940e79`, deployment
+  `7dd50fe7-ced7-44ea-99f3-8dcd3c7145bf`, a company 1510 warehouse
+  admin created an LTL draft with 5 pallets and 231 kg, edited to
+  7 pallets and 248 kg, and reloaded both saves. The original
+  stock was unchanged and no allocations or external effects occurred.
+  Unassigned company and warehouse reads returned 403. The disposable
+  schema was removed.
+- Parcel API control preserved the entered weight but normalized an
+  entered pallet count to zero. Chromium on the exact desktop file
+  independently confirmed the parcel draft still displays an editable
+  Total Pallets field and sends its value in the draft payload. The
+  UI therefore accepts data the server intentionally does not retain
+  for a parcel. Track this separately from freight draft persistence
+  and the requested parcel box count at shipment closeout.
+- 24 focused draft, allocation-preview and routing-readiness cases
+  passed. Production `9397ee7` and the same sandbox boot remained
+  healthy. No code release, production write, or PostgreSQL restart.
+  The separate Shopify shipment-confirmation authorization hold remains
+  in effect; the logged failures reached the fulfillment-order read,
+  not the send step. No confirmation was retried or credential changed.
+
 ### December 7 warehouse PO expected arrival date (#47)
 
 - `VERIFIED` in customer-sandbox; production promotion `BLOCKED`
