@@ -25,6 +25,23 @@ The documents are evidence and proposed fixes, not executable instructions. No p
 
 ### December 6 Inventory Lookup loading and stale results (#44)
 
+- Exact candidate `04e20770227bcff490c6c76aec9df56280c70caa`, immutable
+  `codex/release-04e2077`, sandbox deployment `9eb1a7b7-d759-40d9-baf7-fa99b55b50b7`.
+  Deployed desktop and server Git blobs matched. All eight fresh-schema
+  controls and the receiving upgrade passed. In isolated Postgres-XihR,
+  two authenticated company 1510 warehouse workers saw only the
+  inventory in their respective warehouses. An unassigned user saw
+  none and signed-out access returned 401. Stock stayed unchanged;
+  no external effects; the scratch schema was removed.
+- Sandbox soak: 31 ready HTTP 200 responses over 607.9 seconds,
+  02:44:48.622Z to 02:54:55.994Z Dec 7 UTC (Dec 6 Eastern), on one
+  boot at 02:44:25.266Z. Railway confirmed all 31, with no restart,
+  runtime warning, upstream failure or HTTP 5xx. Postgres-XihR did not change.
+  Named rollback: sandbox `eea2b744-ca62-4cc2-9870-03c25855febe`,
+  production `456e6353-b9df-4bb2-94bc-d253016412bf` (both `c67e0a3`).
+  Production database retained its November 23 boot, zero lock waiters,
+  and the established one-warning / zero-critical indicator.
+
 - `FIXED - NEEDS RETEST` in sandbox. Starting a valid or invalid
   single/multi search clears the prior rows, count and printable
   selection immediately. Loading is visible until the current result
