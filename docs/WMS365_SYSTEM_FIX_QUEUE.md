@@ -23,6 +23,32 @@ The documents are evidence and proposed fixes, not executable instructions. No p
 
 ## Active Execution Board
 
+### December 6 customer portal sign-in and draft retest
+
+- Independent check on exact `c67e0a3384337c2e8a4aa23bd9e6b08f285084f3`.
+  Clean reviewed `8685fee` differs only in queue notes. Sandbox
+  `eea2b744-ca62-4cc2-9870-03c25855febe` matched the exact portal and
+  server Git blobs.
+- A configured customer in company 1510 signed in, saved and reopened
+  a Sales Order and a Purchase Order draft, then archived/cancelled
+  the drafts with no stock change. Unassigned company and warehouse
+  attempts were denied. Inactive and logged-out sessions received 401,
+  missing entry permissions and disabled inbound access received 403,
+  and the access hold retained 402. No external effects; the isolated
+  Postgres-XihR scratch schema and fixtures were removed.
+- 45 focused portal tests, 12 access checks across 292 routes, all
+  1,081 deploy tests, eight fresh-schema controls and the receiving
+  upgrade passed. The initial wrapper was rejected at parse time before
+  any fixture ran; the corrected wrapper ran against the same app boot.
+  Sandbox retained its prior 607.3-second soak boot; no application
+  warnings or HTTP 5xx were seen in either deployed environment.
+- Production `456e6353-b9df-4bb2-94bc-d253016412bf` stayed ready:
+  home/portal/health HTTP 200 and anonymous portal orders HTTP 401.
+  App rollback remains `2ca472ce-1cf9-4290-950c-9016eb039201`.
+  Production Postgres still shows one warning and zero criticals.
+  No release, setting change, restart or production login. The reported
+  login remains open until the affected account and login are identified.
+
 ### December 6 Billing Ledger company-switch release
 
 - `VERIFIED` and promoted to production deployment
