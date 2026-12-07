@@ -25,6 +25,14 @@ The documents are evidence and proposed fixes, not executable instructions. No p
 
 ### December 6 Inventory Lookup loading and stale results (#44)
 
+- `VERIFIED` and released as production deployment `7b2f26b6-8cf0-405b-9e2e-26001ae6549e`.
+  Read-only comparison matched the exact sandbox desktop and server
+  files. Home and all three ready health checks were 200, with one
+  boot and 6-8 ms database probes; signed-out inventory state was 401.
+  No new build/runtime warnings, HTTP 5xx, upstream errors or pending
+  work. PostgreSQL was not restarted and the standing warning count
+  remained unchanged. No live inventory, order or customer transaction.
+
 - Exact candidate `04e20770227bcff490c6c76aec9df56280c70caa`, immutable
   `codex/release-04e2077`, sandbox deployment `9eb1a7b7-d759-40d9-baf7-fa99b55b50b7`.
   Deployed desktop and server Git blobs matched. All eight fresh-schema
@@ -42,7 +50,7 @@ The documents are evidence and proposed fixes, not executable instructions. No p
   Production database retained its November 23 boot, zero lock waiters,
   and the established one-warning / zero-critical indicator.
 
-- `FIXED - NEEDS RETEST` in sandbox. Starting a valid or invalid
+- Starting a valid or invalid
   single/multi search clears the prior rows, count and printable
   selection immediately. Loading is visible until the current result
   or error; a superseded response cannot overwrite shared inventory
