@@ -9152,6 +9152,7 @@
                             <input id="adjustQuantity" type="number" min="1" inputmode="numeric" placeholder="Required for partial removal">
                         </label>
                         <div class="button-row span-2">
+                            <button class="btn ghost desktop-only" type="button" data-open-move-stock>Move Stock</button>
                             <button class="btn warn" id="removeQtyBtn" type="button">Remove Quantity</button>
                             <button class="btn bad" id="deleteLineBtn" type="button">Delete Entire Line</button>
                         </div>
@@ -9161,7 +9162,7 @@
                 <article class="card mobile-subview workspace-action-card" id="transferInventoryCard" data-mobile-subview-group="actions" data-mobile-subview="transfer">
                     <div class="card-head">
                         <div>
-                            <h2>Move Item</h2>
+                            <h2>Move Stock</h2>
                             <p class="lead">Scan from, to, SKU. Quantity fills with available stock and can be changed for a partial move.</p>
                         </div>
                     </div>
@@ -9214,7 +9215,7 @@
                             <div class="move-image-grid" id="transferImagePreview"></div>
                         </div>
                         <div class="button-row span-2">
-                            <button class="btn" type="submit">Move Item</button>
+                            <button class="btn" type="submit">Move Stock</button>
                         </div>
                     </form>
                 </article>
@@ -11817,6 +11818,7 @@
             "scan",
             "search",
             "actions",
+            "moves",
             "inbounds",
             "work-orders",
             "labels"
@@ -13619,6 +13621,10 @@
             document.getElementById("removeQtyBtn").addEventListener("click", removeQuantity);
             document.getElementById("deleteLineBtn").addEventListener("click", deleteLine);
             document.getElementById("transferForm").addEventListener("submit", transferQuantity);
+            document.addEventListener("click", (event) => {
+                const trigger = event.target.closest?.("[data-open-move-stock]");
+                if (trigger) openMoveStock(trigger.dataset.openMoveStock);
+            });
             document.getElementById("inventoryLocationForm").addEventListener("submit", saveInventoryLocation);
             document.getElementById("investigationHoldForm").addEventListener("submit", moveToInvestigationHold);
             document.getElementById("putAwayForm").addEventListener("submit", putAwayQuantity);
@@ -14405,7 +14411,7 @@
 
         function syncInventoryActionScreen(section = activeSection) {
             const moveOnly = String(section || "").toLowerCase() === "moves";
-            const adjustmentOnly = String(section || "").toLowerCase() === "actions";
+            const adjustmentOnly = String(section || "").toLowerCase() === "actions" && !isMobileView();
             const role = norm(getCurrentAppUser()?.role || "");
             const canAdjust = ["SUPER_ADMIN", "ADMIN", "WAREHOUSE_ADMIN"].includes(role);
             const adjustmentTab = document.querySelector('[data-section="actions"]');
@@ -19056,16 +19062,49 @@
             if (!ui.transferInventoryLineId || !ui.transferInventoryLineField) return;
             const matches = getTransferInventoryLineMatches();
             const current = String(ui.transferInventoryLineId.value || "");
-            ui.transferInventoryLineField.classList.toggle("hidden", matches.length <= 1);
-            ui.transferInventoryLineId.innerHTML = matches.length > 1
-                ? `<option value="">Choose the exact lot / expiry row</option>${matches.map((line) => {
-                    const lot = line.lotNumber || line.lot_number || "No lot";
-                    const expiry = line.expirationDate || line.expiration_date || "No expiry";
-                    const available = lineAvailableQuantity(line);
-                    return `<option value="${attr(line.id)}">${esc(`${lot} | ${expiry} | ${formatTrackedQuantity(available, line.trackingLevel || line.tracking_level || "UNIT")} available`)}</option>`;
-                }).join("")}`
-                : matches.map((line) => `<option value="${attr(line.id)}">${esc(line.sku || "Stock line")}</option>`).join("");
+            ui.transferInventoryLineField.classList.toggle("hidden", matches.length <= 1 && !matches.some((line) => line.lotNumber || line.expirationDate));
+            const placeholder = matches.length > 1 ? '<option value="">Choose the exact lot / expiry row</option>' : "";
+            ui.transferInventoryLineId.innerHTML = placeholder + matches.map((line) => {
+                const lot = line.lotNumber || line.lot_number || "No lot";
+                const expiry = line.expirationDate || line.expiration_date || "No expiry";
+                const available = lineAvailableQuantity(line);
+                return `<option value="${attr(line.id)}">${esc(`${lot} | ${expiry} | ${formatTrackedQuantity(available, line.trackingLevel || line.tracking_level || "UNIT")} available`)}</option>`;
+            }).join("");
             if (matches.some((line) => String(line.id) === current)) ui.transferInventoryLineId.value = current;
+        }
+
+        function canOpenMoveStock() {
+            return ["SUPER_ADMIN", "ADMIN", "WAREHOUSE_ADMIN", "WAREHOUSE_WORKER"].includes(norm(getCurrentAppUser()?.role || ""));
+        }
+
+        function moveStockButtonHtml(line) {
+            if (!canOpenMoveStock() || !toPositiveInt(line.id) || lineAvailableQuantity(line) <= 0) return "";
+            return `<button class="btn ghost mini" type="button" data-open-move-stock="${attr(line.id)}">Move Stock</button>`;
+        }
+
+        function openMoveStock(rawLineId = "") {
+            if (!canOpenMoveStock()) return;
+            const line = rawLineId ? state.inventory.find((item) => String(item.id) === String(rawLineId)) : null;
+            if (rawLineId && (!line || lineAvailableQuantity(line) <= 0)) {
+                return showMessage(ui.searchMessage, "The selected stock is no longer available to move. Search again.", "error");
+            }
+            if (line && norm(line.accountName) !== getActiveCompany()) {
+                setActiveCompany(line.accountName, { force: true });
+            }
+            setSection("moves", { syncOnSectionChange: false });
+            if (isMobileView()) setMobileSubview("actions", "transfer");
+            if (line) {
+                ui.transferAccount.value = line.accountName;
+                ui.transferFrom.value = line.location;
+                ui.transferSku.value = line.sku;
+                ui.transferTo.value = "";
+                syncActionItemSelectors();
+                ui.transferInventoryLineId.value = String(line.id);
+                autofillActionMoveQuantity("transfer", { force: true });
+            }
+            ui.transferTo.closest("article")?.scrollIntoView({ block: "start" });
+            markWorkspaceAnchor(activeSection, "transferInventoryCard");
+            focusActionField(line ? "transferTo" : "transferFrom");
         }
 
         function getInvestigationInventoryLineMatches() {
@@ -31774,32 +31813,44 @@
             }
 
             try {
-                const images = inventoryMoveDestinationNeedsEvidence(to) ? await readInventoryMoveImages(ui.transferImages) : [];
-                await requestJson("/api/transfer", {
-                    method: "POST",
-                    body: JSON.stringify({
-                        accountName,
-                        fromLocation: from,
-                        toLocation: to,
-                        skuOrUpc,
-                        quantity,
-                        inventoryLineId,
-                        reason: String(ui.transferNote?.value || "").trim(),
-                        images,
-                        idempotencyKey: makeId("inventory-move")
-                    })
+                await runActionWithFeedback({
+                    button: resolveActionButton(event),
+                    busyLabel: "Moving...",
+                    lockKey: "move-stock",
+                    messageElement: ui.actionMessage
+                }, async () => {
+                    const images = inventoryMoveDestinationNeedsEvidence(to) ? await readInventoryMoveImages(ui.transferImages) : [];
+                    await requestJson("/api/transfer", {
+                        method: "POST",
+                        body: JSON.stringify({
+                            accountName,
+                            fromLocation: from,
+                            toLocation: to,
+                            skuOrUpc,
+                            quantity,
+                            inventoryLineId,
+                            reason: String(ui.transferNote?.value || "").trim(),
+                            images,
+                            idempotencyKey: makeId("inventory-move")
+                        })
+                    });
+                    ui.transferSku.value = "";
+                    if (ui.transferInventoryLineId) ui.transferInventoryLineId.innerHTML = "";
+                    ui.transferInventoryLineField?.classList.add("hidden");
+                    ui.transferQty.value = "";
+                    if (ui.transferNote) ui.transferNote.value = "";
+                    if (ui.transferImages) ui.transferImages.value = "";
+                    renderInventoryMoveImagePreview(ui.transferImages, ui.transferImagePreview);
+                    const message = `Moved ${formatTrackedQuantity(quantity, matchingLine.trackingLevel || matchingLine.tracking_level || "UNIT")} of ${matchingLine.sku || skuOrUpc} to ${to}.`;
+                    try {
+                        await syncServerState(true);
+                        showMessage(ui.actionMessage, message, "success");
+                    } catch (_error) {
+                        showMessage(ui.actionMessage, `${message} Inventory did not refresh; reload before moving more.`, "info");
+                    }
+                    focusActionField("transferSku");
+                    syncActionItemSelectors();
                 });
-                await syncServerState(true);
-                showMessage(ui.actionMessage, `Moved ${formatTrackedQuantity(quantity, matchingLine.trackingLevel || matchingLine.tracking_level || "UNIT")} of ${matchingLine.sku || skuOrUpc} to ${to}.`, "success");
-                ui.transferSku.value = "";
-                if (ui.transferInventoryLineId) ui.transferInventoryLineId.innerHTML = "";
-                ui.transferInventoryLineField?.classList.add("hidden");
-                ui.transferQty.value = "";
-                if (ui.transferNote) ui.transferNote.value = "";
-                if (ui.transferImages) ui.transferImages.value = "";
-                renderInventoryMoveImagePreview(ui.transferImages, ui.transferImagePreview);
-                focusActionField("transferSku");
-                syncActionItemSelectors();
             } catch (error) {
                 showMessage(ui.actionMessage, error.message, "error");
             }
@@ -32599,6 +32650,7 @@
         }
 
         function inventoryTableHtml(lines) {
+            const showMove = canOpenMoveStock();
             return `
                 <div class="table-wrap">
                     <table>
@@ -32618,6 +32670,7 @@
                                 <th>Staged</th>
                                 <th>Available</th>
                                 <th>Updated</th>
+                                ${showMove ? "<th>Actions</th>" : ""}
                             </tr>
                         </thead>
                         <tbody>
@@ -32637,6 +32690,7 @@
                                     <td>${esc(formatTrackedQuantity(line.stagedQuantity || 0, line.trackingLevel))}</td>
                                     <td>${esc(formatTrackedQuantity(lineAvailableQuantity(line), line.trackingLevel))}</td>
                                     <td>${esc(formatDate(line.updatedAt))}</td>
+                                    ${showMove ? `<td>${moveStockButtonHtml(line)}</td>` : ""}
                                 </tr>
                             `).join("")}
                         </tbody>
@@ -32678,6 +32732,7 @@
                                     <strong>${esc(formatDate(line.updatedAt))}</strong>
                                 </div>
                             </div>
+                            ${moveStockButtonHtml(line)}
                         </article>
                     `).join("")}
                 </div>

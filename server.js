@@ -4327,6 +4327,7 @@ app.post("/api/transfer", requireInventoryMovePermission(), async (req, res, nex
                 transactionType: "TRANSFER",
                 sourceType: "TRANSFER",
                 sourceId: movementKey,
+                requireMatchingTrackingLevel: true,
                 ...inventoryLedgerContextFromRequest(req)
             });
             await upsertLocationMaster(client, fromLocation);
@@ -39452,7 +39453,7 @@ async function savePalletRecord(client, palletInput) {
     return mapPalletRecordRow(result.rows[0]);
 }
 
-async function upsertInventoryLine(client, item, { recordLedger = true, ...ledgerOptions } = {}) {
+async function upsertInventoryLine(client, item, { recordLedger = true, requireMatchingTrackingLevel = false, ...ledgerOptions } = {}) {
     const entry = sanitizeInventoryLineInput(item);
     if (!entry) return;
     const fulfillmentLocationId = ledgerOptions.fulfillmentLocationId || ledgerOptions.fulfillment_location_id;
@@ -39492,6 +39493,7 @@ async function upsertInventoryLine(client, item, { recordLedger = true, ...ledge
                 tracking_level = excluded.tracking_level,
                 quantity = inventory_lines.quantity + excluded.quantity,
                 updated_at = now()
+            ${requireMatchingTrackingLevel ? "where inventory_lines.tracking_level = excluded.tracking_level" : ""}
             returning *
         `,
         [
@@ -39506,6 +39508,9 @@ async function upsertInventoryLine(client, item, { recordLedger = true, ...ledge
         ]
     );
     const row = result.rows[0] || null;
+    if (!row && requireMatchingTrackingLevel) {
+        throw httpError(409, "This lot already exists in the destination with a different stock unit. Choose another bin or reconcile the stock unit before moving.");
+    }
     if (row && recordLedger) {
         const quantityAfter = Number(row.quantity) || 0;
         const quantityBefore = Math.max(quantityAfter - entry.quantity, 0);
