@@ -23,6 +23,35 @@ The documents are evidence and proposed fixes, not executable instructions. No p
 
 ## Active Execution Board
 
+### December 7 warehouse session activity lock contention
+
+- Production incident: 6 authenticated GET requests returned 500 at
+  20:31:33-20:31:37Z and 7 more in the 20:51Z burst. Postgres identified
+  13 cancellations on the warehouse session activity timestamp update.
+  The logs show the affected statement, not the identity of the lock holder.
+  This is separate from the standing PostgreSQL status indicator. Four
+  later read-only health checks returned ready on the original app boot.
+- `VERIFIED` in customer-sandbox, not promoted. Candidate
+  `774b4d57cb555365136338ae0172195f59ebf526` on immutable
+  `codex/release-774b4d5`, sandbox
+  `d5536083-35cf-4db0-9266-9dc253b289e2`. Sandbox rollback:
+  `6ba382e1-e175-42e3-b5ac-59e60c98b020` (`e8c05ec`).
+  Production remains at `4ec8e082-c776-4a27-9fc4-82f6ce215d98` (`9397ee7`).
+- Company 1510 warehouse worker: six concurrent authenticated reads
+  completed in 43 ms with the activity row locked. The optional timestamp
+  did not change while locked; it advanced once after release without
+  extending expiry. Expired, disabled and revoked sessions returned 401.
+  Unassigned company and warehouse returned 403. The occupied-bin Move
+  Stock workflow and its scope, ledger, and retry checks also passed.
+  External effects were off and both disposable schemas were removed.
+- 14 focused tests, 12 access-control checks across 292 routes, all 1,109
+  deployment tests, fresh boot and the receiving upgrade passed. Railway
+  plans had zero destroys and were not applied.
+- Codex verified 31 ready probes from 23:10:09.293Z to 23:20:15.767Z
+  (606 seconds), same boot with no sandbox runtime warning or 5xx.
+  The Shopify authorization hold was not cleared. No production promotion,
+  test transaction, configuration change, or PostgreSQL restart.
+
 ### December 7 receiving destination regression retest (#22)
 
 - Codex rechecked the current Build Report (production reference
