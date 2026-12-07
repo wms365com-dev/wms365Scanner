@@ -23,6 +23,22 @@ The documents are evidence and proposed fixes, not executable instructions. No p
 
 ## Active Execution Board
 
+### December 7 receiving destination regression retest (#22)
+
+- Codex rechecked the current Build Report (production reference
+  `9397EE74`) against the live production reference and sandbox candidate
+  `e8c05ec`, deployment `6ba382e1-e175-42e3-b5ac-59e60c98b020`.
+- Company 1510 warehouse worker saved and reopened both receiving draft
+  paths without posting stock or fees. Confirmed that an explicit bin
+  posted two cases to that bin only despite an unused foreign header
+  bin. Wrong-warehouse draft/post and unassigned-company requests returned
+  400/409/403. The disposable schema was removed; external effects were off.
+- 15 focused tests and receiving form checks at 1440px and 390px passed.
+  Chromium used synthetic API responses; the intermittent browser report
+  remains open. Fresh boot and the 31-probe soak for the same build are
+  recorded below. Production remained ready on `4ec8e082-c776-4a27-9fc4-82f6ce215d98`;
+  no promotion or restart. Shopify authorization remains unverified.
+
 ### December 7 Move Stock into an occupied bin (#23)
 
 - `VERIFIED` in customer-sandbox only. Candidate
