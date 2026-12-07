@@ -25,7 +25,16 @@ The documents are evidence and proposed fixes, not executable instructions. No p
 
 ### December 6 Billing Ledger company-switch release
 
-- `FIXED - NEEDS RETEST` in production: reviewed clean
+- `VERIFIED` and promoted to production deployment
+  `456e6353-b9df-4bb2-94bc-d253016412bf`. The production patch changed
+  the app's immutable branch and SHA only. Desktop and server Git
+  blobs matched the sandbox. Three public readiness probes from
+  01:05:05.846Z through 01:05:22.277Z returned 200 on one boot with
+  7-8 ms database probes. Home was 200; unauthenticated Finance and
+  state both returned 401. No new build/runtime warning, HTTP 5xx,
+  upstream failure or pending work. PostgreSQL deployment, boot and
+  known indicator stayed unchanged. No live data or billing write.
+- Reviewed clean
   `c67e0a3384337c2e8a4aa23bd9e6b08f285084f3`, published on
   immutable `codex/release-c67e0a3` and verified against its remote head.
   Desktop-only fix; reviewed changes are the UI, its tests, and queue notes.
@@ -63,7 +72,8 @@ The documents are evidence and proposed fixes, not executable instructions. No p
   cases and the full desktop Chromium switch with synthetic data passed.
   All 1,081 deployment tests and 12 access checks across 292 routes passed.
   No API, schema, permission, invoice, rate or customer data changes.
-  Sandbox release workflow is still required before production.
+  The sandbox and production verification are recorded in the release
+  entry immediately above.
 - Rated shipment-to-draft-invoice already passes on the current
   deployed source. The report's missing-rate message must be treated
   as a rate-coverage issue until the applicable approved rates and
