@@ -14906,6 +14906,7 @@ async function requireAppSession(req, client = pool) {
                 s.id as session_id,
                 s.app_user_id,
                 s.expires_at,
+                s.last_seen_at <= now() - interval '1 minute' as session_touch_due,
                 u.*
             from app_sessions s
             join app_users u on u.id = s.app_user_id
@@ -14925,7 +14926,20 @@ async function requireAppSession(req, client = pool) {
         throw httpError(401, "That warehouse login is no longer active.");
     }
 
-    await client.query("update app_sessions set last_seen_at = now() where id = $1", [row.session_id]);
+    if (row.session_touch_due) {
+        // Activity tracking is not required to authenticate a valid session.
+        await client.query(`
+            with available_session as (
+                select id from app_sessions
+                where id = $1
+                  and expires_at > now()
+                  and last_seen_at <= now() - interval '1 minute'
+                for update skip locked
+            )
+            update app_sessions as s set last_seen_at = now()
+            from available_session as a where s.id = a.id
+        `, [row.session_id]);
+    }
     return { sessionId: String(row.session_id), user: row };
 }
 
