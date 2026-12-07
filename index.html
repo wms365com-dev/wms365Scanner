@@ -24287,9 +24287,12 @@
             const fields = ["Name", "Address1", "Address2", "City", "State", "PostalCode", "Country"];
             const correction = Object.fromEntries(fields.map((field) =>
                 [`shipTo${field}`, String(ui[`warehouseOrderShipTo${field}`]?.value || "").trim()]));
+            const hasBol = order.warehouseShipments?.some((shipment) => shipment.bolReference)
+                || order.documents?.some((document) => document.documentCategory === "SHIPMENT_BOL");
             if (!await confirmWarehouseAction({
                 title: `Save ship-to correction for ${order.orderCode}?`,
-                message: "Confirm this is the correct delivery address. The order status, quantities and reserved inventory will stay unchanged.",
+                message: "Confirm this is the correct delivery address. The order status, quantities and reserved inventory will stay unchanged."
+                    + (hasBol ? " Reopen the BOL and replace any copies with the old address after saving." : ""),
                 confirmLabel: "Save Correction"
             })) return null;
             try {

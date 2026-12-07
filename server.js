@@ -21451,7 +21451,7 @@ function sanitizeShipToAddressValidationInput(input = {}) {
     return address;
 }
 
-function validateManualShipToAddressShape(address) {
+function validateManualShipToAddressShape(address, { rejectPlaceholders = true } = {}) {
     const errors = [];
     const regionCode = address.regionCode || normalizeAddressCountryCode(address.shipToCountry);
     const values = [
@@ -21464,7 +21464,7 @@ function validateManualShipToAddressShape(address) {
         address.addressText
     ].filter(Boolean);
     const suspicious = /(^|\b)(test|testing|fake|dummy|asdf|qwerty|unknown|n\/a|none)(\b|$)/i;
-    if (values.some((value) => suspicious.test(value))) {
+    if (rejectPlaceholders && values.some((value) => suspicious.test(value))) {
         errors.push("Enter a real delivery address. Placeholder or test information is not accepted.");
     }
     if (!address.addressText) {
@@ -23554,6 +23554,18 @@ async function saveWarehousePortalOrderDraft(client, accountName, rawOrder, orde
     });
 }
 
+function assertWarehouseOrderShipToCorrectionAllowed(order) {
+    if (!["RELEASED", "STAGED"].includes(order.status) || order.shippedAt) {
+        throw httpError(409, "Only an unshipped released or staged order can have its destination corrected here.");
+    }
+    if (order.routedAt || order.routingAppointment || order.shippedTrackingReference
+        || (order.warehouseShipments || []).some((shipment) => shipment.trackingReference || shipment.status === "SHIPPED")
+        || (order.documents || []).some((document) =>
+            document.documentCategory === PORTAL_ORDER_DOCUMENT_CATEGORIES.SHIPPING_LABEL)) {
+        throw httpError(409, "This order already has routing, tracking, or a shipping label. Review those records before changing its destination.");
+    }
+}
+
 async function correctOpenWarehouseOrderShipTo(client, orderId, accountName, input, appUser) {
     if (!userHasPermission(appUser, RBAC_PERMISSIONS.WAREHOUSE_ADMIN)) {
         throw httpError(403, "Warehouse admin access is required to correct the destination of a released order.");
@@ -23566,16 +23578,7 @@ async function correctOpenWarehouseOrderShipTo(client, orderId, accountName, inp
     if (scopePortalOrderToFulfillmentLocationIds(order, fulfillmentLocationIds || []).warehouseAccessScoped) {
         throw httpError(403, "Changing this order's destination requires access to every shipment warehouse.");
     }
-    if (!["RELEASED", "STAGED"].includes(order.status) || order.shippedAt) {
-        throw httpError(409, "Only an unshipped released or staged order can have its destination corrected here.");
-    }
-    if (order.routedAt || order.routingAppointment || order.shippedTrackingReference
-        || (order.warehouseShipments || []).some((shipment) => shipment.trackingReference || shipment.bolReference || shipment.status === "SHIPPED")
-        || (order.documents || []).some((document) => [
-            PORTAL_ORDER_DOCUMENT_CATEGORIES.SHIPPING_LABEL, PORTAL_ORDER_DOCUMENT_CATEGORIES.SHIPMENT_BOL
-        ].includes(document.documentCategory))) {
-        throw httpError(409, "This order already has routing, tracking, or a shipping document. Review those records before changing its destination.");
-    }
+    assertWarehouseOrderShipToCorrectionAllowed(order);
     if (input?.confirmed !== true) throw httpError(400, "Confirm the corrected delivery address before saving.");
     const expectedUpdatedAt = typeof input?.expectedUpdatedAt === "string" ? Date.parse(input.expectedUpdatedAt) : NaN;
     if (expectedUpdatedAt !== new Date(locked.rows[0].updated_at).getTime()) {
@@ -23586,7 +23589,7 @@ async function correctOpenWarehouseOrderShipTo(client, orderId, accountName, inp
         throw httpError(400, "Review all destination fields. Each field must be 200 characters or fewer.");
     }
     const address = sanitizeShipToAddressValidationInput(Object.fromEntries(fields.map((field) => [field, input[field]])));
-    const errors = validateManualShipToAddressShape(address);
+    const errors = validateManualShipToAddressShape(address, { rejectPlaceholders: false });
     if (!address.shipToName) errors.unshift("Enter the ship-to company or receiver.");
     if (errors.length) throw httpError(400, errors.join(" "));
     const changedFields = fields.filter((field) => address[field] !== (order[field] || ""));
@@ -48186,6 +48189,7 @@ module.exports = {
     normalizeAddressCountryCode,
     buildAddressFingerprint,
     validateManualShipToAddressShape,
+    assertWarehouseOrderShipToCorrectionAllowed,
     getConfiguredAddressProvider,
     getPortalAddressSuggestions,
     validatePortalShipToAddress,

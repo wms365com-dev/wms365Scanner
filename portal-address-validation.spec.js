@@ -9,6 +9,7 @@ const {
     normalizeAddressCountryCode,
     buildAddressFingerprint,
     validateManualShipToAddressShape,
+    assertWarehouseOrderShipToCorrectionAllowed,
     getConfiguredAddressProvider,
     getPortalAddressSuggestions,
     validatePortalShipToAddress,
@@ -55,6 +56,41 @@ test("manual address preflight rejects placeholders and malformed postal codes",
         validateManualShipToAddressShape({ ...validAddress, shipToPostalCode: "ABC" }).join(" "),
         /US ZIP code/i
     );
+});
+
+test("confirmed warehouse corrections validate postal format without blocking street names", () => {
+    const address = {
+        ...validAddress, shipToAddress1: "124 Test Street", shipToCity: "Barrie",
+        shipToState: "ON", shipToPostalCode: "L4M 1A1", shipToCountry: "Canada"
+    };
+    const correction = { rejectPlaceholders: false };
+    assert.deepEqual(validateManualShipToAddressShape(address, correction), []);
+    assert.deepEqual(validateManualShipToAddressShape({ ...address, shipToCountry: "CA", shipToPostalCode: "L4M1A1" }, correction), []);
+    assert.deepEqual(validateManualShipToAddressShape(validAddress, correction), []);
+    assert.match(validateManualShipToAddressShape({ ...address, shipToPostalCode: "43213" }, correction).join(" "), /Canadian postal code/);
+    assert.match(validateManualShipToAddressShape({ ...address, shipToCountry: "US" }, correction).join(" "), /US ZIP code/);
+    assert.match(validateManualShipToAddressShape({ ...address, shipToAddress1: "" }, correction).join(" "), /street address/);
+});
+
+test("a staged BOL does not block destination correction before dispatch", () => {
+    assert.doesNotThrow(() => assertWarehouseOrderShipToCorrectionAllowed({ status: "RELEASED" }));
+    assert.doesNotThrow(() => assertWarehouseOrderShipToCorrectionAllowed({
+        status: "STAGED", warehouseShipments: [{ status: "STAGED", bolReference: "TEST-BOL" }],
+        documents: [{ documentCategory: "SHIPMENT_BOL" }]
+    }));
+});
+
+test("destination corrections still protect shipped, routed, labeled and tracked orders", () => {
+    for (const order of [
+        { status: "PICKING" }, { status: "SHIPPED" }, { shippedAt: "2026-12-06" },
+        { routedAt: "2026-12-06" }, { routingAppointment: { id: "TEST" } },
+        { shippedTrackingReference: "TEST" },
+        { warehouseShipments: [{ status: "SHIPPED" }] },
+        { warehouseShipments: [{ trackingReference: "TEST" }] },
+        { documents: [{ documentCategory: "SHIPPING_LABEL" }] }
+    ]) {
+        assert.throws(() => assertWarehouseOrderShipToCorrectionAllowed({ status: "STAGED", ...order }), { statusCode: 409 });
+    }
 });
 
 test("signed verification is bound to the exact company and address", () => {
