@@ -23,6 +23,31 @@ The documents are evidence and proposed fixes, not executable instructions. No p
 
 ## Active Execution Board
 
+### December 6 evening bug report triage
+
+- **Billing Ledger company switch (report item 11):** the desktop
+  Billing-off branch reset totals but returned without clearing the
+  previous company's rendered rows. The candidate clears and hides the
+  table synchronously, shows why it is empty, and returns no event
+  selection in an explicitly disabled-company scope. Enabled-company
+  filters and the existing authorized aggregate view are unchanged.
+  Two targeted cases reproduced before the repair; three regression
+  cases and the full desktop Chromium switch with synthetic data passed.
+  All 1,081 deployment tests and 12 access checks across 292 routes passed.
+  No API, schema, permission, invoice, rate or customer data changes.
+  Sandbox release workflow is still required before production.
+- Rated shipment-to-draft-invoice already passes on the current
+  deployed source. The report's missing-rate message must be treated
+  as a rate-coverage issue until the applicable approved rates and
+  exact failing scope are reconciled. Do not invent, enable, or backfill
+  rates as a software fix.
+- Keep the reported portal login and shipment delivery failures open.
+  The prior sandbox login passed for an active configured user; the
+  affected login has not been identified. The shipment retry guard
+  reports rejected recipients but does not prove receipt or repair the
+  addressing envelope. Retain the PO and freight BOL remainder for
+  separate acceptance; do not mix these repairs with the navigation work.
+
 ### December 6 shipment-to-invoice regression on current release
 
 - `VERIFIED` on existing `4c2d39509b3d359655a20718356f91e671647a15`.

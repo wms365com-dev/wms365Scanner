@@ -21613,6 +21613,7 @@
 
         function getFilteredBillingEvents() {
             const ownerFilter = getScopedCompanyValue(ui.billingOwner.value);
+            if (ownerFilter && !companyHasFeature(ownerFilter, COMPANY_FEATURE_KEYS.BILLING)) return [];
             const statusFilter = norm(ui.billingStatusFilter.value || "OPEN");
             const search = norm(ui.billingEventFilter.value);
             const from = ui.billingFromDate.value || "";
@@ -21638,17 +21639,22 @@
         function renderBilling() {
             const owner = getScopedCompanyValue(ui.billingOwner.value);
             if (owner && !companyHasFeature(owner, COMPANY_FEATURE_KEYS.BILLING)) {
+                const featureOff = companyFeatureDisabledMessage(COMPANY_FEATURE_KEYS.BILLING, owner);
                 ui.billingActiveFeeCount.textContent = "0";
                 ui.billingOpenLineCount.textContent = "0";
                 ui.billingOpenAmount.textContent = money(0);
                 ui.billingFilteredAmount.textContent = money(0);
                 ui.billingRatesMeta.textContent = "Feature off";
-                ui.billingRatesEmpty.textContent = companyFeatureDisabledMessage(COMPANY_FEATURE_KEYS.BILLING, owner);
+                ui.billingRatesEmpty.textContent = featureOff;
                 ui.billingRatesEmpty.classList.remove("hidden");
                 ui.billingRatesWrap.classList.add("hidden");
                 ui.billingRatesBody.innerHTML = "";
-                ui.billingEventsMeta.textContent = `${num(getFilteredBillingEvents().length)} line${getFilteredBillingEvents().length === 1 ? "" : "s"}`;
-                ui.billingManualFeeMeta.textContent = companyFeatureDisabledMessage(COMPANY_FEATURE_KEYS.BILLING, owner);
+                ui.billingEventsMeta.textContent = "0 lines";
+                ui.billingEventsBody.innerHTML = "";
+                ui.billingEventsWrap.classList.add("hidden");
+                ui.billingEventsEmpty.textContent = featureOff;
+                ui.billingEventsEmpty.classList.remove("hidden");
+                ui.billingManualFeeMeta.textContent = featureOff;
                 return;
             }
             const feeRows = owner ? getEffectiveBillingRows(owner, ui.billingFeeFilter.value) : [];
@@ -21702,6 +21708,7 @@
 
             ui.billingEventsMeta.textContent = `${num(filteredEvents.length)} line${filteredEvents.length === 1 ? "" : "s"}`;
             if (!filteredEvents.length) {
+                ui.billingEventsEmpty.textContent = "No billing lines match the current filter yet.";
                 ui.billingEventsEmpty.classList.remove("hidden");
                 ui.billingEventsWrap.classList.add("hidden");
                 ui.billingEventsBody.innerHTML = "";
