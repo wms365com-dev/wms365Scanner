@@ -23,6 +23,48 @@ The documents are evidence and proposed fixes, not executable instructions. No p
 
 ## Active Execution Board
 
+### December 7 builder report: Ship-To, Expense Save, and Parcel BOL
+
+- `VERIFIED` in customer-sandbox; not promoted to production. Exact
+  commit `9397ee74c4cd59f6519163ae06f3c371d5874a5e` on immutable
+  `codex/release-9397ee7`, deployed as
+  `c51a0c3f-3d9c-4744-8562-94e2b8ee2895`. Browser UI retains the
+  previously verified Parcel BOL progress fix (#49).
+- #46: an authenticated warehouse admin of designated company 1510
+  corrected a Canadian address on RELEASED and STAGED orders, including
+  a street containing "Test". Both persisted on reload. The staged
+  freight BOL rendered the updated street when reopened; original
+  shipment records, allocations and stages did not change. Existing
+  routing, tracking, shipped status and label protections remain.
+  Unconfirmed or malformed requests returned 400, stale or dispatched
+  orders returned 409, and denied company and warehouse returned 403.
+- #50: an authenticated finance manager posted two concurrent expenses
+  with an occupied journal counter. They created distinct balanced
+  journals and preserved existing entries. An exhausted counter rolled
+  back the whole expense save; unassigned finance and floor-worker
+  requests returned 403. Earlier sandbox attempts exposed an untyped
+  substring parameter and locale-dependent prefix bounds; the candidate
+  uses an integer offset and exact prefix matching for both number types.
+- With rates enabled only on designated sandbox fixtures, both full
+  and short shipments produced the expected two billing lines and one
+  draft invoice each. Replays did not duplicate shipments or charges;
+  an unrated shipment produced a missing-rate warning and no charge.
+  This does not close the report's rate setup and discoverability issue.
+- 41 focused cases, 12 access checks across 292 routes, all 1,098 local
+  deployment tests, eight fresh-schema controls and legacy receiving
+  upgrade passed. Both infrastructure plans had zero destructive
+  changes and were not applied. No external side effects; isolated
+  fixtures were removed. Reviewer: Codex, December 7, 2026 Eastern.
+- Sandbox soak: 31 ready responses from 13:43:28.385Z through
+  13:53:34.140Z (605.9 seconds), same 13:42:43.335Z app boot, no
+  warnings, HTTP 5xx or upstream errors. Postgres-XihR stayed on
+  `99498c45-d6a6-4f1e-ba6d-9228cf9fd160`. Named sandbox rollback
+  `23f726d1-d131-4a13-96dd-e9f7e05faa06` (`f81e588`); production
+  rollback target `7b2f26b6-8cf0-405b-9e2e-26001ae6549e` (`04e2077`)
+  remained live and healthy. No database restart or production write.
+- Still open: the report's billing setup, affected portal login,
+  shipment email, inbound entry validation and freight BOL remainder.
+
 ### December 6 Parcel BOL progress (#49)
 
 - `VERIFIED` in customer-sandbox; production promotion is `BLOCKED`
