@@ -129,7 +129,9 @@ test("invoice numbering takes the ordinary exact lookup and only reconciles a pr
             }
             if (sql.includes("max(substring(invoice_number")) {
                 scanCount++;
-                assert.deepEqual(params, ["INV-", "INV.", 5]);
+                assert.match(sql, /starts_with\(invoice_number, \$1\)/);
+                assert.match(sql, /substring\(invoice_number from \$2::integer\)/);
+                assert.deepEqual(params, ["INV-", 5]);
                 return { rows: [{ last_number: "1000000" }] };
             }
             assert.match(sql, /update billing_finance_document_sequences/);
