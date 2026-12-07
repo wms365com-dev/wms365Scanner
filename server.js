@@ -36172,13 +36172,21 @@ async function saveWarehousePortalInbound(client, accountName, rawInbound, appUs
         requiredLabel: "receiving warehouse"
     });
     await assertAppUserFulfillmentLocationAccess(client, appUser, fulfillmentLocation.fulfillmentLocationId);
+    const status = normalizePortalInboundStatus(rawInbound?.status) === "DRAFT" ? "DRAFT" : "SUBMITTED";
+    if (status === "SUBMITTED") {
+        const expectedDate = normalizeDateOnly(rawInbound?.expectedDate || rawInbound?.expected_date);
+        const today = getTimeZoneDateKey(new Date(), PORTAL_INBOUND_FOLLOWUP_TIME_ZONE);
+        if (!expectedDate || expectedDate <= today) {
+            throw httpError(400, "Choose tomorrow or a future arrival date before submitting.");
+        }
+    }
     return savePortalInboundForAccount(client, accountName, rawInbound, {
         portalAccessId: null,
         activityTitlePrefix: "warehouse purchase order",
         activityActor: actor,
         creatorEmail: appUser?.email || "",
         taskAppUser: appUser,
-        status: normalizePortalInboundStatus(rawInbound?.status) === "DRAFT" ? "DRAFT" : "SUBMITTED"
+        status
     });
 }
 
