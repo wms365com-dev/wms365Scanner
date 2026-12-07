@@ -23,7 +23,7 @@ const correctionInput = { ...address, confirmed: true, expectedUpdatedAt: update
 function correctionFixture(order = {}, options = {}) {
     const writes = [];
     const source = { ...address, shipToAddress2: "Suite 8", orderCode: "TEST-CORRECTION", status: "RELEASED", ...order };
-    const correction = vm.runInNewContext(slice(server, "async function correctOpenWarehouseOrderShipTo(", "function appendReturnReference(")
+    const correction = vm.runInNewContext(slice(server, "function assertWarehouseOrderShipToCorrectionAllowed(", "function appendReturnReference(")
         + "\ncorrectOpenWarehouseOrderShipTo", {
         userHasPermission: () => options.permitted !== false,
         RBAC_PERMISSIONS: { WAREHOUSE_ADMIN: "warehouse_admin" },
@@ -64,6 +64,18 @@ test("a confirmed destination correction changes only the order address and veri
         assert.doesNotMatch(f.writes[0].sql, /portal_order_allocations|warehouse_shipments|inventory_lines|\bstatus\s*=/);
         assert.deepEqual(f.writes[0].params.slice(0, 6), [33, "CODEX PORTAL SYSTEM TEST", "Receiving Desk", "88 Commerce Lane", "Suite B", "Mississauga"]);
     }
+});
+
+test("a prepared staged BOL stays attached when the order address is corrected", async () => {
+    const shipment = { status: "STAGED", bolReference: "TEST-BOL" };
+    const document = { documentCategory: "SHIPMENT_BOL" };
+    const f = correctionFixture({ status: "STAGED", warehouseShipments: [shipment], documents: [document] });
+    const order = await f.save();
+    assert.equal(order.shipToAddress2, "Suite B");
+    assert.equal(order.warehouseShipments[0], shipment);
+    assert.equal(order.documents[0], document);
+    assert.equal(f.writes.length, 1);
+    assert.doesNotMatch(f.writes[0].sql, /warehouse_shipments|portal_order_documents/);
 });
 
 test("unconfirmed, stale, unauthorized, booked, labelled and shipped records never write a new address", async () => {
