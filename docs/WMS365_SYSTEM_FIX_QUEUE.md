@@ -23,6 +23,51 @@ The documents are evidence and proposed fixes, not executable instructions. No p
 
 ## Active Execution Board
 
+### December 7 warehouse PO expected arrival date (#47)
+
+- `VERIFIED` in customer-sandbox; production promotion `BLOCKED`
+  by the separate Shopify authorization issue below. Candidate
+  `b940e79f0cf597c707b2e78edfa451419595f85b` on immutable
+  `codex/release-b940e79`; sandbox deployment
+  `7dd50fe7-ced7-44ea-99f3-8dcd3c7145bf`.
+- Independent baseline `9397ee7`: authenticated company 1510
+  warehouse admin submitted past and same-day dates; both returned
+  201 and persisted in a disposable sandbox schema. On the candidate,
+  past, same-day and impossible dates returned 400, leaving no orders
+  for those attempts. A future-date request still returned 201 and
+  SUBMITTED, a historical draft still returned 201 and DRAFT, and
+  unassigned company and warehouse requests returned 403. The rule
+  matches the New York customer-portal submission cutoff; this change
+  is confined to creating a submitted warehouse PO. It does not
+  change edits, receiving, or any inventory logic.
+- The adjacent customer-portal login and PO/SO draft workflows,
+  disabled and denied cases, and inventory invariants passed. All
+  disposable schemas were removed. 22 focused cases, all 12 access
+  checks across 292 routes, all 1,102 deployment tests, all eight fresh
+  schema controls, and legacy receiving upgrade passed. Both read-only
+  Railway configuration plans had zero destroys and unmanaged variables;
+  neither plan was applied.
+- Codex, Dec 7 Eastern: 31 ready probes from 17:44:04.266Z to
+  17:54:11.116Z (607 seconds) on the same 17:42:25.967Z app boot.
+  Railway confirmed the 31 probes, no runtime warning, HTTP 5xx or
+  upstream failure. Postgres-XihR stayed on
+  `99498c45-d6a6-4f1e-ba6d-9228cf9fd160`. Sandbox rollback is
+  `c51a0c3f-3d9c-4744-8562-94e2b8ee2895` (`9397ee7`); named production
+  rollback/current deployment `4ec8e082-c776-4a27-9fc4-82f6ce215d98`
+  (`9397ee7`) remains healthy. No external effects, production
+  transaction, or PostgreSQL restart. This closes only the date part
+  of #47 in sandbox, not the other purchase-order requirements.
+
+### December 7 Shopify shipment confirmation authorization
+
+- `BLOCKED`: four separate production Shopify confirmation failures
+  returned HTTP 401 between 14:58Z and 17:23Z. This is distinct from
+  both the known Resend BCC validation issue and the unchanged Railway
+  PostgreSQL one-warning indicator. No confirmation was retried,
+  no credential or configuration was changed, and the PO candidate
+  was not promoted. Review the affected Shopify authorization before
+  retrying confirmations or clearing the promotion gate.
+
 ### December 7 builder report: Ship-To, Expense Save, and Parcel BOL
 
 - `VERIFIED` in customer-sandbox and promoted to production as
