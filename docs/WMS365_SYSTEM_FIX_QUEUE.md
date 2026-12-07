@@ -23,6 +23,34 @@ The documents are evidence and proposed fixes, not executable instructions. No p
 
 ## Active Execution Board
 
+### December 6 Billing Ledger company-switch release
+
+- `FIXED - NEEDS RETEST` in production: reviewed clean
+  `c67e0a3384337c2e8a4aa23bd9e6b08f285084f3`, published on
+  immutable `codex/release-c67e0a3` and verified against its remote head.
+  Desktop-only fix; reviewed changes are the UI, its tests, and queue notes.
+- Codex independent check: 11 targeted tests, 12 access checks across
+  292 routes, all 1,081 deploy tests, eight fresh-schema controls, and
+  the legacy receiving upgrade passed. Both Railway configuration
+  plans contained no destruction or managed variable changes. The
+  exact candidate's full and production dependency audits were clean.
+- Exact sandbox deployment `eea2b744-ca62-4cc2-9870-03c25855febe`;
+  desktop and server Git blobs matched. The actual desktop company-switch
+  browser test used synthetic data. In isolated Postgres-XihR, an
+  authenticated Accounting user received two ledger rows for company
+  1510; an unassigned Accounting user and warehouse-only user saw none.
+  Anonymous state returned 401. Wrong-warehouse closeout, shipment replay,
+  draft invoicing and repeat-invoice denial passed. No external effects;
+  scratch schema removed.
+- Sandbox soak: 31 ready HTTP 200 probes over 607.3 seconds
+  (00:44:05.094Z to 00:54:12.048Z December 7 UTC, December 6 Eastern),
+  same boot at 00:43:37.052Z. Railway corroborated all 31 with no restart,
+  runtime warning, HTTP 5xx, upstream issue or pending work.
+- Rollback artifacts: sandbox `c527239f-cd0c-4794-b16f-efc7b6ee46b0`
+  and production `2ca472ce-1cf9-4290-950c-9016eb039201`.
+  Production site and readiness passed; Postgres uptime remained unchanged
+  with zero lock waiters and the same one-warning / zero-critical indicator.
+
 ### December 6 evening bug report triage
 
 - **Billing Ledger company switch (report item 11):** the desktop
