@@ -45173,21 +45173,24 @@ async function nextBillingFinanceDocumentNumber(client, documentType, fallbackPr
     let nextNumber = Math.max(Number.parseInt(row.next_number, 10) || 1, 1);
     const padding = Math.max(Number.parseInt(row.number_padding, 10) || 6, 1);
     const format = (number) => `${prefix}-${String(number).padStart(padding, "0")}`;
-    if (normalizedType === "invoice") {
-        const duplicate = await client.query("select 1 from invoices where invoice_number=$1", [format(nextNumber)]);
+    if (normalizedType === "invoice" || normalizedType === "journal_entry") {
+        const [table, column, label] = normalizedType === "invoice"
+            ? ["invoices", "invoice_number", "invoice"]
+            : ["journal_entries", "entry_number", "journal entry"];
+        const duplicate = await client.query(`select 1 from ${table} where ${column}=$1`, [format(nextNumber)]);
         if (duplicate.rowCount) {
-            // Imported or seeded invoices can be ahead of the counter. Only scan that prefix on a collision.
+            // Imported or seeded documents can be ahead of the counter. Only scan that prefix on a collision.
             const start = `${prefix}-`;
             const existing = await client.query(
-                `select max(substring(invoice_number from $3)::bigint) as last_number
-                 from invoices where invoice_number >= $1 and invoice_number < $2
-                   and starts_with(invoice_number, $1)
-                   and substring(invoice_number from $3) ~ '^[0-9]{1,10}$'`,
+                `select max(substring(${column} from $3)::bigint) as last_number
+                 from ${table} where ${column} >= $1 and ${column} < $2
+                   and starts_with(${column}, $1)
+                   and substring(${column} from $3) ~ '^[0-9]{1,10}$'`,
                 [start, `${prefix}.`, start.length + 1]
             );
             nextNumber = Math.max(nextNumber + 1, Number(existing.rows[0].last_number) + 1);
         }
-        if (nextNumber >= 2147483647) throw httpError(409, "The invoice numbering sequence needs review.");
+        if (nextNumber >= 2147483647) throw httpError(409, `The ${label} numbering sequence needs review.`);
     }
     await client.query(
         "update billing_finance_document_sequences set next_number = $2, updated_at = now() where document_type = $1",
