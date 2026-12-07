@@ -45182,10 +45182,10 @@ async function nextBillingFinanceDocumentNumber(client, documentType, fallbackPr
             // Imported or seeded documents can be ahead of the counter. Only scan that prefix on a collision.
             const start = `${prefix}-`;
             const existing = await client.query(
-                `select max(substring(${column} from $3)::bigint) as last_number
+                `select max(substring(${column} from $3::integer)::bigint) as last_number
                  from ${table} where ${column} >= $1 and ${column} < $2
                    and starts_with(${column}, $1)
-                   and substring(${column} from $3) ~ '^[0-9]{1,10}$'`,
+                   and substring(${column} from $3::integer) ~ '^[0-9]{1,10}$'`,
                 [start, `${prefix}.`, start.length + 1]
             );
             nextNumber = Math.max(nextNumber + 1, Number(existing.rows[0].last_number) + 1);

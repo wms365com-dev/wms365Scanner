@@ -26,7 +26,7 @@ test("a journal counter collision advances beyond existing numbers using the sam
     assert.deepEqual(calls[0].params, ["journal_entry"]);
     assert.match(calls[1].sql, /from journal_entries where entry_number=\$1/);
     assert.deepEqual(calls[1].params, ["JE-000004"]);
-    assert.match(calls[2].sql, /substring\(entry_number from \$3\)/);
+    assert.equal((calls[2].sql.match(/substring\(entry_number from \$3::integer\)/g) || []).length, 2);
     assert.deepEqual(calls[2].params, ["JE-", "JE.", 4]);
     assert.deepEqual(calls[3].params, ["journal_entry", 21]);
 });
