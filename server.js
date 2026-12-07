@@ -36174,9 +36174,13 @@ async function saveWarehousePortalInbound(client, accountName, rawInbound, appUs
     await assertAppUserFulfillmentLocationAccess(client, appUser, fulfillmentLocation.fulfillmentLocationId);
     const status = normalizePortalInboundStatus(rawInbound?.status) === "DRAFT" ? "DRAFT" : "SUBMITTED";
     if (status === "SUBMITTED") {
-        const expectedDate = normalizeDateOnly(rawInbound?.expectedDate || rawInbound?.expected_date);
+        const expectedDate = normalizeDateInput(rawInbound?.expectedDate);
+        const calendarDate = new Date(`${expectedDate}T00:00:00.000Z`);
+        if (!Number.isFinite(calendarDate.getTime()) || calendarDate.toISOString().slice(0, 10) !== expectedDate) {
+            throw httpError(400, "Enter a valid expected arrival date before submitting.");
+        }
         const today = getTimeZoneDateKey(new Date(), PORTAL_INBOUND_FOLLOWUP_TIME_ZONE);
-        if (!expectedDate || expectedDate <= today) {
+        if (expectedDate <= today) {
             throw httpError(400, "Choose tomorrow or a future arrival date before submitting.");
         }
     }

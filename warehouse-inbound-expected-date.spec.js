@@ -18,7 +18,7 @@ function fixture({ scoped = true } = {}) {
             if (!scoped) throw Object.assign(new Error("Wrong warehouse"), {statusCode:403});
         },
         normalizePortalInboundStatus: (value) => value || "",
-        normalizeDateOnly: (value) => value || "",
+        normalizeDateInput: (value) => value || "",
         getTimeZoneDateKey: (_now, zone) => {
             assert.equal(zone, "America/New_York");
             return "2026-12-07";
@@ -33,8 +33,8 @@ function fixture({ scoped = true } = {}) {
     return { calls, run: input => save({}, "CODEX PORTAL SYSTEM TEST", input, { email:"test@example.invalid" }) };
 }
 
-test("past, same-day and absent dates cannot create a submitted warehouse PO", async () => {
-    for (const expectedDate of ["2026-12-06", "2026-12-07", ""]) {
+test("past and same-day dates cannot create a submitted warehouse PO", async () => {
+    for (const expectedDate of ["2026-12-06", "2026-12-07"]) {
         const f = fixture();
         await assert.rejects(f.run({ expectedDate }), {
             statusCode:400, message:"Choose tomorrow or a future arrival date before submitting."
@@ -43,8 +43,18 @@ test("past, same-day and absent dates cannot create a submitted warehouse PO", a
     }
 });
 
-test("a future date submits via either field name without changing the creator", async () => {
-    for (const input of [{ expectedDate:"2026-12-08" }, { expected_date:"2026-12-09", status:"SUBMITTED" }]) {
+test("missing or impossible dates are rejected before saving", async () => {
+    for (const expectedDate of ["", "2027-02-30", "2027-13-01"]) {
+        const f = fixture();
+        await assert.rejects(f.run({ expectedDate }), {
+            statusCode:400, message:"Enter a valid expected arrival date before submitting."
+        });
+        assert.deepEqual(f.calls, []);
+    }
+});
+
+test("a future date submits with either explicit or default status without changing the creator", async () => {
+    for (const input of [{ expectedDate:"2026-12-08" }, { expectedDate:"2026-12-09", status:"SUBMITTED" }]) {
         const f = fixture();
         assert.equal((await f.run(input)).status, "SUBMITTED");
         assert.deepEqual(f.calls, [{ raw:input, status:"SUBMITTED", creatorEmail:"test@example.invalid" }]);
