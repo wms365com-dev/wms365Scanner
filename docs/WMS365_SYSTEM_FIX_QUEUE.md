@@ -23,6 +23,56 @@ The documents are evidence and proposed fixes, not executable instructions. No p
 
 ## Active Execution Board
 
+### December 6 Parcel BOL progress (#49)
+
+- `VERIFIED` in customer-sandbox; production promotion is `BLOCKED`
+  by the newly observed Finance Expense failure below. Exact candidate
+  `f81e588cce4033886632971b74a0c9113f394a1b` is on the immutable
+  `codex/release-f81e588` branch, built from clean reviewed `a68ee90`
+  (app source `04e2077`). It clears the completed progress message
+  after showing parcel shipping-label guidance. Staged freight and
+  the picked-order rejection are unchanged; no API or schema change.
+- Focused tests and actual desktop Chromium with delayed synthetic
+  data reproduced the stuck message before the fix. All three focused
+  scenarios passed on the candidate: progress clears for parcel,
+  staged freight still opens the form, and picked remains blocked.
+  The access audit passed all 12 checks across 292 routes; all 1,089
+  local deployment tests passed. Railway build: 1,086 passed, three
+  skipped, none failed. Both read-only configuration plans had zero
+  destroys or managed variable changes and were not applied.
+- Sandbox deployment `23f726d1-d131-4a13-96dd-e9f7e05faa06` matched
+  the committed desktop and server files. Fresh schema controls and
+  the legacy receiving upgrade passed. Authenticated warehouse admin,
+  company 1510: staged freight BOL PDF returned 200; staged parcel
+  returned 400, picked returned 409, and denied company and warehouse
+  returned 403. A first denied-company fixture inherited access from
+  its warehouse assignment; an actor without direct or inherited
+  access passed the corrected check. Rejected shipments did not change;
+  no external effects, and scratch schemas were removed.
+- Codex independent retest, Dec 7 UTC (Dec 6 Eastern): 31 ready
+  responses over 607.5 seconds, 04:06:23.076Z to 04:16:30.453Z,
+  one boot 04:05:49.763Z. Railway logged the 31 probes with no
+  warnings, HTTP 5xx or upstream failures. The isolated database
+  remained on `99498c45-d6a6-4f1e-ba6d-9228cf9fd160`. Sandbox
+  rollback: `9eb1a7b7-d759-40d9-baf7-fa99b55b50b7` (`04e2077`).
+  Production stayed on `7b2f26b6-8cf0-405b-9e2e-26001ae6549e`
+  (`04e2077`), with healthy home and readiness probes; it is the
+  named production rollback for the candidate. No Postgres restart.
+
+### December 6 Finance Expense save (#50)
+
+- `REOPENED`: 04:15:15.329Z Dec 7 UTC, current production
+  `04e2077` returned HTTP 500 for `POST /api/billing-finance/expenses`.
+  The automatic journal insert violated
+  `journal_entries_entry_number_key` (SQLSTATE `23505`).
+  A read-only check confirmed the configured next journal number
+  is already in use. The expense and journal post share a transaction.
+  This is a release blocker distinct from the unchanged one-warning
+  PostgreSQL indicator. No finance data or counter was modified.
+  Next: repair the allocator in sandbox and verify that distinct
+  expenses save, that journal numbers remain unique under concurrent
+  posts, and that failed posting does not leave orphan expenses.
+
 ### December 6 Inventory Lookup loading and stale results (#44)
 
 - `VERIFIED` and released as production deployment `7b2f26b6-8cf0-405b-9e2e-26001ae6549e`.
