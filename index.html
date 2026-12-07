@@ -15748,6 +15748,7 @@
             currentSearchView = null;
             lastSingleSearch = null;
             lastMultiSearch = null;
+            clearMessageIfCurrent(ui.searchMessage, ui.searchMessage?.textContent);
             setSearchResultsMarkup(
                 `<p class="empty">${getActiveCompany() ? `Working in ${esc(getActiveCompany())}. Run a search to load current results.` : "Choose a company and run a search to load results."}</p>`,
                 `<p class="empty">${getActiveCompany() ? `Working in ${esc(getActiveCompany())}. Run a search to load current results.` : "Choose a company and run a search to load results."}</p>`
@@ -17435,9 +17436,10 @@
             const mode = searchMode;
             const query = norm(rawValue);
             const ownerFilter = getScopedCompanyValue(ui.searchAccount.value);
-            if (!query) return showMessage(ui.searchMessage, "Enter a SKU, UPC, or location to search.", "error");
+            if (!query) return showInventorySearchStatus("Enter a SKU, UPC, or location to search.", "error");
+            showInventorySearchStatus("Searching inventory...", "info");
             try {
-                await syncServerState(true);
+                await syncServerState(true, { shouldApply: () => requestId === inventorySearchRequest });
                 if (requestId !== inventorySearchRequest) return;
 
                 const matches = getScopedInventory(ownerFilter).filter((line) => mode === "sku"
@@ -17450,8 +17452,9 @@
                 currentSearchView = { kind: "single", mode, query, ownerFilter, announce };
                 renderSingleSearch(query, mode, matches);
                 if (announce) announceSingleSearch(query, matches);
+                else clearMessageIfCurrent(ui.searchMessage, "Searching inventory...");
             } catch (error) {
-                if (requestId === inventorySearchRequest) showMessage(ui.searchMessage, error.message, "error");
+                if (requestId === inventorySearchRequest) showInventorySearchStatus(error.message, "error");
             }
         }
 
@@ -17461,13 +17464,22 @@
                 : `No matches found for ${query}.`, matches.length ? "success" : "info");
         }
 
+        function showInventorySearchStatus(message, tone) {
+            currentSearchView = null;
+            lastSingleSearch = null;
+            lastMultiSearch = null;
+            setSearchResultsMarkup(`<p class="empty">${esc(message)}</p>`);
+            showMessage(ui.searchMessage, message, tone);
+        }
+
         async function performMultiSearch(rawValue, announce = true) {
             const requestId = ++inventorySearchRequest;
             const terms = [...new Set(String(rawValue || "").split(/[\s,]+/).map(norm).filter(Boolean))];
             const ownerFilter = getScopedCompanyValue(ui.searchAccount.value);
-            if (!terms.length) return showMessage(ui.searchMessage, "Enter at least one SKU or UPC for multi-search.", "error");
+            if (!terms.length) return showInventorySearchStatus("Enter at least one SKU or UPC for multi-search.", "error");
+            showInventorySearchStatus("Searching inventory...", "info");
             try {
-                await syncServerState(true);
+                await syncServerState(true, { shouldApply: () => requestId === inventorySearchRequest });
                 if (requestId !== inventorySearchRequest) return;
 
                 const groups = terms.map((term) => {
@@ -17482,9 +17494,11 @@
                 if (announce) {
                     const found = groups.filter((group) => group.matches.length).length;
                     showMessage(ui.searchMessage, `Found results for ${num(found)} of ${num(groups.length)} requested item${groups.length === 1 ? "" : "s"}.`, found ? "success" : "info");
+                } else {
+                    clearMessageIfCurrent(ui.searchMessage, "Searching inventory...");
                 }
             } catch (error) {
-                if (requestId === inventorySearchRequest) showMessage(ui.searchMessage, error.message, "error");
+                if (requestId === inventorySearchRequest) showInventorySearchStatus(error.message, "error");
             }
         }
 
@@ -32744,11 +32758,13 @@
             return [...state.inventory].sort((a, b) => a.accountName.localeCompare(b.accountName) || a.location.localeCompare(b.location) || a.sku.localeCompare(b.sku));
         }
 
-        async function syncServerState(silent = false) {
+        async function syncServerState(silent = false, { shouldApply } = {}) {
             try {
                 const payload = await requestJson("/api/state");
-                applyServerState(payload);
-                refreshShipmentEmailAlerts(true).catch(() => {});
+                if (!shouldApply || shouldApply()) {
+                    applyServerState(payload);
+                    refreshShipmentEmailAlerts(true).catch(() => {});
+                }
                 return payload;
             } catch (error) {
                 if (!silent) {

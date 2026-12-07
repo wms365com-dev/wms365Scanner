@@ -23,6 +23,22 @@ The documents are evidence and proposed fixes, not executable instructions. No p
 
 ## Active Execution Board
 
+### December 6 Inventory Lookup loading and stale results (#44)
+
+- `FIXED - NEEDS RETEST` in sandbox. Starting a valid or invalid
+  single/multi search clears the prior rows, count and printable
+  selection immediately. Loading is visible until the current result
+  or error; a superseded response cannot overwrite shared inventory
+  state. The normal state-sync callers and server filters are unchanged.
+  No migrations, API, data, permission, inventory or transaction changes.
+- Four focused cases reproduced on clean reviewed `220cad0`.
+  Seventeen focused tests, 12 access checks across 292 routes and all
+  1,086 deployment tests passed. The actual desktop page in Chromium
+  cleared the previous rows immediately during a delayed synthetic
+  response and showed only the completed new search. The config plans
+  contained zero destructive or managed variable changes and were not
+  applied. Production was ready on `456e6353-b9df-4bb2-94bc-d253016412bf`.
+
 ### December 6 customer portal sign-in and draft retest
 
 - Independent check on exact `c67e0a3384337c2e8a4aa23bd9e6b08f285084f3`.

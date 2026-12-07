@@ -169,16 +169,18 @@ test("inventory lookup ignores an older request that finishes after the current 
         syncServerState: () => new Promise((resolve) => pending.push(resolve)),
         getScopedInventory: () => [{ sku: "EARLIER" }, { sku: "CURRENT" }, { sku: "CURRENT" }],
         renderSingleSearch: () => {},
-        num: String,
+        setSearchResultsMarkup: () => {},
+        num: String, esc: String,
         showMessage: (_, text) => counts.push(text)
     });
     const old = lookup("EARLIER");
     const current = lookup("CURRENT");
+    assert.deepEqual(counts, ["Searching inventory...", "Searching inventory..."]);
     pending[1]();
     await current;
     pending[0]();
     await old;
-    assert.deepEqual(counts, ["Found 2 matching lines."]);
+    assert.deepEqual(counts, ["Searching inventory...", "Searching inventory...", "Found 2 matching lines."]);
 });
 
 function inboundFixture(status, options = {}) {
