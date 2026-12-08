@@ -46,6 +46,20 @@ The documents are evidence and proposed fixes, not executable instructions. No p
   production, or restart. Production and sandbox readiness both passed;
   the sandbox boot and Shopify authorization hold were unchanged.
 
+- December 7 Eastern, independent allocator retest on the same sandbox
+  artifact: an authenticated company 1510 warehouse administrator released
+  a canonical-bin order and reserved two cases. With only one company
+  warehouse, the allocator also reserved two cases from the explicitly
+  assigned alternate-code bin that the picker omitted. With two company
+  warehouses, release for the alternate-code-only SKU returned 409,
+  retained DRAFT, and created no allocations. Unauthorized company and
+  warehouse checks returned 403. On-hand inventory did not change; the
+  disposable schema was removed and external effects were disabled.
+  All 20 focused selection and allocation tests passed. Keep #55 open.
+  A picker-only repair may align the proven single-warehouse case; do not
+  widen the multi-warehouse filter without aligning authoritative release
+  allocation and its isolation tests. No promotion; Shopify hold unchanged.
+
 ### December 7 warehouse session activity lock contention
 
 - Production incident: 6 authenticated GET requests returned 500 at
