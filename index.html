@@ -23316,12 +23316,22 @@
             const inventorySourceCodes = inventorySourceAssignments
                 .map((assignment) => norm(assignment.locationCode))
                 .filter(Boolean);
+            const explicitlyAssignedBins = new Set(
+                activeWarehouseId && activeWarehouse?.allowExplicitSalesBin === true
+                    ? (state.masters?.locations || []).filter((bin) =>
+                        norm(bin.accountName) === accountName
+                        && String(bin.fulfillmentLocationId) === activeWarehouseId
+                        && bin.isPickable === true
+                    ).map((bin) => norm(bin.code))
+                    : []
+            );
             const reservationScopeIds = new Set(inventorySourceAssignments
                 .map((assignment) => String(assignment.fulfillmentLocationId || ""))
                 .filter(Boolean));
             const inventoryLineIsInScope = (line) => {
                 const location = norm(line?.location);
-                return inventorySourceCodes.some((code) => location === code || location.startsWith(`${code}-`));
+                return inventorySourceCodes.some((code) => location === code || location.startsWith(`${code}-`))
+                    || (line.isPickableLocation !== false && explicitlyAssignedBins.has(location));
             };
 
             const unallocatedLegacyReserveBySku = new Map();
@@ -33612,6 +33622,7 @@
                 accountName,
                 fulfillmentLocationId,
                 portalInventoryRollupLocationId: String(item?.portalInventoryRollupLocationId || item?.portal_inventory_rollup_location_id || ""),
+                allowExplicitSalesBin: item?.allowExplicitSalesBin === true,
                 locationCode,
                 locationName: String(item?.locationName || item?.location_name || "").trim().replace(/\s+/g, " "),
                 partnerName: String(item?.partnerName || item?.partner_name || "").trim().replace(/\s+/g, " "),
