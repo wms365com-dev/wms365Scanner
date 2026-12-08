@@ -200,6 +200,15 @@ The documents are evidence and proposed fixes, not executable instructions. No p
   was not promoted. Review the affected Shopify authorization before
   retrying confirmations or clearing the promotion gate.
 
+- Read-only follow-up: all four failed orders map to active Shopify
+  integration 7. The saved credential returned 200 for the granted-scope
+  endpoint, but all four fulfillment-order reads returned 403. The app
+  has `read_orders`, `read_fulfillments`, and `write_fulfillments`, and
+  no fulfillment-order scope. A Shopify administrator must approve the
+  fulfillment-order permission appropriate for the location's ownership
+  before read-only reconciliation and any separately authorized retry.
+  No credential refresh, Shopify write, or production promotion.
+
 ### December 7 builder report: Ship-To, Expense Save, and Parcel BOL
 
 - `VERIFIED` in customer-sandbox and promoted to production as
