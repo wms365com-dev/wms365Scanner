@@ -23,6 +23,37 @@ The documents are evidence and proposed fixes, not executable instructions. No p
 
 ## Active Execution Board
 
+### December 7 single-warehouse Sales Order picker fix (#55)
+
+- `VERIFIED` in customer-sandbox for the reproduced single-warehouse
+  case. Candidate `0a8086fa909da33760bbd2529dc47c13cc0bb4ff`
+  on `codex/release-0a8086f`, deployment
+  `c622ac4f-083f-4dff-859b-da01301a5669`. Named sandbox rollback:
+  `d5536083-35cf-4db0-9266-9dc253b289e2` (`774b4d5`).
+- The server computes single-warehouse eligibility before hiding
+  unassigned warehouses. The picker adds only pickable bins explicitly
+  assigned to the exact company and warehouse, and consumes existing
+  available quantities. Prefix, pool, reservation, and allocator rules
+  were not changed. Chromium surfaced the assigned alternate bin only
+  with the positive server policy and excluded receiving stock.
+- The authenticated company 1510 warehouse administrator saw one
+  assigned warehouse in both cases. In the two-warehouse case the policy
+  stayed off and release returned 409 with no reservation. In the true
+  single-warehouse case the policy was on and release allocated from the
+  alternate bin; on-hand inventory was unchanged. Unassigned company
+  and warehouse checks returned 403. The adjacent occupied-bin Move
+  Stock retest passed after one pre-execution SSH transport failure.
+  Disposable schemas were removed and external effects disabled.
+- 22 focused tests, the 12-check access audit across 292 routes, all
+  1,111 deployment tests, fresh boot, receiving upgrade, and non-destructive
+  read-only Railway plans passed. Codex observed 31 ready probes from
+  01:36:37.441Z to 01:46:43.761Z December 8 UTC (606 seconds); same boot,
+  no sandbox warnings, runtime errors, or 5xx. Postgres-XihR unchanged.
+- Broader #55 reports of differing availability and the original tester's
+  assignment remain open. Production `4ec8e082-c776-4a27-9fc4-82f6ce215d98`
+  was not changed or restarted. Shopify fulfillment authorization remains
+  a separate hold; no Shopify writes or PostgreSQL restart.
+
 ### December 7 sales-order picker bin-scope retest (#55)
 
 - `REOPENED`: independently reproduced one failure case from the current
