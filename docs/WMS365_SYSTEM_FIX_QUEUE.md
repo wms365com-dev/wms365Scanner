@@ -23,6 +23,28 @@ The documents are evidence and proposed fixes, not executable instructions. No p
 
 ## Active Execution Board
 
+### December 7 dashboard startup false-empty retest (#19)
+
+- `REOPENED` for loading/empty state only. Exact production `9397ee7`
+  and sandbox `8efe07e`, deployment `9d5e4964-4a04-4290-87d1-4c51ba9e4e9c`,
+  match the Build Report baseline and the separate reload fix.
+- Chromium with a synthetic company 1510 session and controlled delays
+  showed zero inbound/outbound and a missing warehouse before state
+  returned on both builds. Once the selected warehouse was known, the
+  warning cleared but both counts remained zero while the separate queue
+  requests were pending. When the earlier requests completed after the
+  scope changed, neither build caught up in the controlled 1.1-second
+  observation interval. Reissuing reads for the selected warehouse
+  showed the one inbound and one outbound fixture immediately.
+- Startup currently renders the empty arrays and starts the queue reads
+  before the warehouse context is available. Stale-scope results must
+  remain suppressed. The repair should distinguish loading, failed, and
+  genuinely empty data, and ensure the first effective queue reads use
+  the resolved company and warehouse. The 1.1-second controlled
+  interval is not comparable to the builder's 3-5 second live reload.
+- Read-only production and sandbox readiness passed. No application
+  change, promotion, live write, or restart. Shopify hold unchanged.
+
 ### December 7 desktop workspace reload fix (#19)
 
 - `VERIFIED` in customer-sandbox for section restoration. On exact
