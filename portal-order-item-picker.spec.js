@@ -100,7 +100,8 @@ test("customer inbound submission requires receiving paperwork and a pre-3 PM ap
     assert.match(portalHtml, /Attach at least one BOL or packing slip before submitting this inbound/);
     assert.match(portalHtml, /id="deliveryRequestedTime" type="time" max="14:59"/);
     assert.match(portalHtml, /payload\.requestedTime >= "15:00"/);
-    assert.match(serverSource, /requiredDocuments = sanitizePortalOrderDocumentsInput/);
+    assert.match(serverSource, /requiredDocuments = readPortalInboundReceivingDocuments/);
+    assert.match(serverSource, /function readPortalInboundReceivingDocuments\(rawInbound\) \{\s+const documents = sanitizePortalOrderDocumentsInput/);
     assert.match(serverSource, /insertPortalInboundDocuments/);
     assert.match(serverSource, /appointment\.requestedTime >= "15:00"/);
 });

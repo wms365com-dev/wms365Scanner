@@ -7316,7 +7316,8 @@ app.put("/api/portal/inbounds/:id", async (req, res, next) => {
         const inbound = await withTransaction((client) => updatePortalInboundDraftForAccount(
             client, session.access.accountName, inboundId, req.body || {}, {
                 downloadPathPrefix: "/api/portal/inbound-documents",
-                activityActor: session.access.email || "Company portal"
+                activityActor: session.access.email || "Company portal",
+                acceptReceivingDocuments: true
             }
         ));
         res.json({ success: true, inbound });
@@ -35657,7 +35658,8 @@ async function savePortalInboundForAccount(
         );
     }
 
-    const savedInbound = await getPortalInboundById(client, inboundId);
+    const savedInbound = await getPortalInboundById(client, inboundId,
+        portalAccessId ? "/api/portal/inbound-documents" : undefined);
     if (!savedInbound) {
         throw httpError(500, "The purchase order was saved, but the saved record could not be reloaded.");
     }
@@ -35676,6 +35678,18 @@ async function savePortalInboundForAccount(
     return savedInbound;
 }
 
+function readPortalInboundReceivingDocuments(rawInbound) {
+    const documents = sanitizePortalOrderDocumentsInput(Array.isArray(rawInbound?.documents) ? rawInbound.documents : []);
+    const allowedCategories = new Set([
+        PORTAL_ORDER_DOCUMENT_CATEGORIES.SHIPMENT_BOL,
+        PORTAL_ORDER_DOCUMENT_CATEGORIES.SHIPMENT_PACKING_SLIP
+    ]);
+    if (documents.some((document) => !allowedCategories.has(document.documentCategory))) {
+        throw httpError(400, "Choose BOL or packing slip as the document type for every required receiving attachment.");
+    }
+    return documents;
+}
+
 async function savePortalInbound(client, accessRow, rawInbound) {
     const access = mapPortalAccessRow(accessRow);
     const saveAsDraft = normalizeText(rawInbound?.status || rawInbound?.action) === "DRAFT";
@@ -35688,18 +35702,9 @@ async function savePortalInbound(client, accessRow, rawInbound) {
         );
     }
     if (!saveAsDraft) normalizePortalInboundDeliveryPlan(rawInbound?.deliveryPlan, { required: true });
-    const requiredDocuments = sanitizePortalOrderDocumentsInput(
-        Array.isArray(rawInbound?.documents) ? rawInbound.documents : []
-    );
+    const requiredDocuments = readPortalInboundReceivingDocuments(rawInbound);
     if (!saveAsDraft && !requiredDocuments.length) {
         throw httpError(400, "Attach at least one BOL or packing slip before submitting this inbound.");
-    }
-    const allowedCategories = new Set([
-        PORTAL_ORDER_DOCUMENT_CATEGORIES.SHIPMENT_BOL,
-        PORTAL_ORDER_DOCUMENT_CATEGORIES.SHIPMENT_PACKING_SLIP
-    ]);
-    if (requiredDocuments.some((document) => !allowedCategories.has(document.documentCategory))) {
-        throw httpError(400, "Choose BOL or packing slip as the document type for every required receiving attachment.");
     }
     return savePortalInboundForAccount(client, access.accountName, rawInbound, {
         portalAccessId: accessRow.id,
@@ -35711,12 +35716,13 @@ async function savePortalInbound(client, accessRow, rawInbound) {
     });
 }
 
-async function updatePortalInboundDraftForAccount(client, accountName, inboundId, rawInbound, { downloadPathPrefix = "/api/admin/portal-inbound-documents", activityActor = "" } = {}) {
+async function updatePortalInboundDraftForAccount(client, accountName, inboundId, rawInbound, { downloadPathPrefix = "/api/admin/portal-inbound-documents", activityActor = "", acceptReceivingDocuments = false } = {}) {
     const normalizedAccount = normalizeText(accountName);
     const current = await getPortalInboundById(client, inboundId, downloadPathPrefix);
     if (!current || normalizeText(current.accountName) !== normalizedAccount) throw httpError(404, "That purchase order could not be found.");
     if (current.status !== "DRAFT") throw httpError(409, "Only draft purchase orders can be edited. Return this purchase order to draft first.");
     const inbound = sanitizePortalInboundInput(rawInbound, normalizedAccount);
+    const documents = acceptReceivingDocuments ? readPortalInboundReceivingDocuments(rawInbound) : [];
     if (!inbound.referenceNumber || !inbound.contactName) throw httpError(400, "Reference number and contact name are required.");
     if (!inbound.lines.length) throw httpError(400, "Add at least one line before saving.");
     for (const line of inbound.lines) await assertPortalInboundSkuAllowed(client, normalizedAccount, line.sku);
@@ -35724,14 +35730,17 @@ async function updatePortalInboundDraftForAccount(client, accountName, inboundId
     if (toPositiveInt(current.fulfillmentLocationId) !== toPositiveInt(fulfillmentLocation.fulfillmentLocationId)) throw httpError(400, "The receiving warehouse cannot be changed after the purchase order is created.");
     const deliveryPlan = Object.prototype.hasOwnProperty.call(rawInbound || {}, "deliveryPlan")
         ? inbound.deliveryPlan : current.deliveryPlan;
-    await client.query(`update portal_inbounds set reference_number=$2,carrier_name=$3,expected_date=$4,contact_name=$5,
-        contact_phone=$6,notes=$7,delivery_plan=$8::jsonb,updated_at=now() where id=$1`,
+    const write = await client.query(`update portal_inbounds set reference_number=$2,carrier_name=$3,expected_date=$4,contact_name=$5,
+        contact_phone=$6,notes=$7,delivery_plan=$8::jsonb,updated_at=now()
+        where id=$1 and account_name=$9 and status='DRAFT'`,
     [inboundId, inbound.referenceNumber, inbound.carrierName, inbound.expectedDate || null, inbound.contactName, inbound.contactPhone, inbound.notes,
-        deliveryPlan ? JSON.stringify(deliveryPlan) : null]);
+        deliveryPlan ? JSON.stringify(deliveryPlan) : null, normalizedAccount]);
+    if (write.rowCount !== 1) throw httpError(409, "This purchase order is no longer a draft. Reload it before saving.");
     await client.query("delete from portal_inbound_lines where inbound_id=$1", [inboundId]);
     for (const [index, line] of inbound.lines.entries()) {
         await client.query("insert into portal_inbound_lines (inbound_id,line_number,sku,expected_quantity) values ($1,$2,$3,$4)", [inboundId, index + 1, line.sku, line.quantity]);
     }
+    if (documents.length) await insertPortalInboundDocuments(client, inboundId, documents, activityActor);
     const updated = await getPortalInboundById(client, inboundId, downloadPathPrefix);
     await insertActivity(client, "receipt", `Updated draft purchase order ${updated.inboundCode}`, [updated.accountName, activityActor].filter(Boolean).join(" | "));
     await syncWarehouseTasksForInbound(client, updated);
