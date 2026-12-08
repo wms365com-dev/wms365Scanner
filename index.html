@@ -9,6 +9,10 @@
     <link rel="manifest" href="/site.webmanifest">
     <title>WMS365 Warehouse Management System</title>
     <style>
+        .warehouse-dashboard[data-workload-status]:not([data-workload-status="ready"]) > :not(.dashboard-titlebar) {
+            visibility: hidden;
+        }
+
         :root {
             --font-family-base: "Segoe UI Variable Text", "Segoe UI", "Helvetica Neue", Arial, sans-serif;
             --color-neutral-background-1: #ffffff;
@@ -7360,14 +7364,15 @@
         </section>
 
         <section class="panel active desktop-only" id="homePanel" data-panel="home">
-            <div class="warehouse-dashboard">
+            <div class="warehouse-dashboard" id="warehouseDashboard" data-workload-status="loading">
                 <div class="dashboard-titlebar">
                     <div>
                         <span class="dashboard-kicker">Warehouse Dashboard</span>
                         <h2>Plan Today's Work</h2>
-                        <p id="warehouseDashboardLead">Loading inbound and outbound workload from the server.</p>
+                        <p id="warehouseDashboardLead" role="status">Loading inbound and outbound workload from the server.</p>
                     </div>
                     <div class="dashboard-toolbar">
+                        <button class="btn ghost mini" id="warehouseDashboardRetryBtn" type="button" hidden>Retry</button>
                         <button class="btn ghost mini" type="button" data-jump-section="inbounds">Purchase Orders</button>
                         <button class="btn ghost mini" type="button" data-jump-section="orders">Sales Orders</button>
                         <button class="btn ghost mini" type="button" data-jump-section="scan">Receiving</button>
@@ -11596,6 +11601,7 @@
         let labelToolState = loadLabelToolState();
         let activeSection = "home";
         let appSessionStateLoaded = false;
+        let desktopWorkloadStartup = null;
         let loadedCompanyProfileSnapshot = null;
         let companyProfileHydrationSequence = 0;
         const mobileSectionHistory = [];
@@ -13831,12 +13837,18 @@
             preloadMobileCompanyOptions().catch(() => {});
             updatePortalOrdersSyncMeta();
             updateWarehouseConnectionWarning();
-            syncServerState(false).catch(() => {});
+            document.getElementById("warehouseDashboardRetryBtn")?.addEventListener("click", loadDesktopWarehouseWorkload);
+            if (isMobileView()) {
+                document.getElementById("warehouseDashboard").dataset.workloadStatus = "ready";
+                syncServerState(false).catch(() => {});
+                refreshPortalOrdersList(true, { allowAllCompanies: false, showLoading: activeSection === "orders" || activeSection === "shipped" }).catch(() => {});
+                refreshPortalInboundsList().catch(() => {});
+            } else {
+                void loadDesktopWarehouseWorkload();
+            }
             refreshPortalAccessList().catch(() => {});
             refreshIntegrationsList().catch(() => {});
             refreshSkuMappingsList(true).catch(() => {});
-            refreshPortalOrdersList(true, { allowAllCompanies: false, showLoading: activeSection === "orders" || activeSection === "shipped" }).catch(() => {});
-            refreshPortalInboundsList().catch(() => {});
             refreshKittingRequestsAdmin(true).catch(() => {});
             refreshFeedbackQueue(true).catch(() => {});
             refreshMobileDevices(true).catch(() => {});
@@ -18379,8 +18391,46 @@
             `;
         }
 
+        function loadDesktopWarehouseWorkload() {
+            if (desktopWorkloadStartup) return desktopWorkloadStartup;
+            const dashboard = document.getElementById("warehouseDashboard");
+            const retry = document.getElementById("warehouseDashboardRetryBtn");
+            const setStatus = (status) => {
+                dashboard.dataset.workloadStatus = status;
+                retry.hidden = status !== "error";
+                if (status !== "ready") {
+                    ui.warehouseDashboardLead.textContent = status === "error"
+                        ? "Warehouse workload could not load."
+                        : "Loading inbound and outbound workload from the server.";
+                }
+            };
+            const scopeKey = () => JSON.stringify([
+                getActiveCompany(), getActiveWarehouseAssignment()?.fulfillmentLocationId || "", getPortalOrdersRequestStatus()
+            ]);
+            setStatus("loading");
+            desktopWorkloadStartup = (async () => {
+                if (!appSessionStateLoaded) await syncServerState(false);
+                let completedScope, results;
+                do {
+                    completedScope = scopeKey();
+                    results = await Promise.allSettled([
+                        refreshPortalOrdersList(true, { allowAllCompanies: false, showLoading: activeSection === "orders" || activeSection === "shipped" }),
+                        refreshPortalInboundsList(true)
+                    ]);
+                } while (completedScope !== scopeKey());
+                if (results.some((result) => result.status === "rejected")) {
+                    setStatus("error");
+                    return;
+                }
+                setStatus("ready");
+                renderWarehouseDashboard();
+            })().catch(() => setStatus("error")).finally(() => { desktopWorkloadStartup = null; });
+            return desktopWorkloadStartup;
+        }
+
         function renderWarehouseDashboard() {
             if (!ui.warehouseDashboardLead) return;
+            if (!isMobileView() && document.getElementById("warehouseDashboard")?.dataset.workloadStatus !== "ready") return;
             const company = getActiveCompany();
             const today = todayInputValue();
             const allCompanyMode = !company;
@@ -34803,8 +34853,10 @@
             const selectedAssignment = assignments.find((assignment) => norm(assignment.locationCode) === requestedCode)
                 || assignments.find((assignment) => assignment.isPrimary)
                 || (assignments.length === 1 ? assignments[0] : null);
+            const prompt = !isMobileView() && !appSessionStateLoaded ? "Loading warehouses..."
+                : (assignments.length ? "Choose warehouse" : "No outbound warehouse");
             ui.activeWarehouse.innerHTML = [
-                `<option value="">${assignments.length ? "Choose warehouse" : "No outbound warehouse"}</option>`,
+                `<option value="">${prompt}</option>`,
                 ...assignments.map((assignment) => {
                     const location = getFulfillmentLocationByCode(assignment.locationCode) || {};
                     const label = [assignment.locationCode || location.code, assignment.locationName || location.name, assignment.isPrimary ? "Primary" : ""].filter(Boolean).join(" - ");
@@ -34895,6 +34947,7 @@
 
         function formatActiveWorkspaceScopeLabel() {
             const companyDisplay = formatCompanySelectorLabel(getActiveCompany()) || "All companies";
+            if (!isMobileView() && !appSessionStateLoaded) return `${companyDisplay} | Loading warehouses...`;
             const assignment = getActiveWarehouseAssignment();
             if (!assignment) {
                 return `${companyDisplay} | ${getActiveCompany() ? "No warehouse selected" : "All warehouses"}`;

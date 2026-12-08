@@ -14,8 +14,10 @@ function readFunction(name, nextName) {
 
 const formatterSource = readFunction("formatActiveWorkspaceScopeLabel", "formatCompanyWarehouseSummary");
 
-function formatScope({ company = "", companyDisplay = "", assignment = null, location = {} } = {}) {
+function formatScope({ company = "", companyDisplay = "", assignment = null, location = {}, hydrated = true } = {}) {
     return new Function("context", `
+        const isMobileView = () => false;
+        const appSessionStateLoaded = context.hydrated;
         const getActiveCompany = context.getActiveCompany;
         const formatCompanySelectorLabel = context.formatCompanySelectorLabel;
         const getActiveWarehouseAssignment = context.getActiveWarehouseAssignment;
@@ -23,6 +25,7 @@ function formatScope({ company = "", companyDisplay = "", assignment = null, loc
         ${formatterSource}
         return formatActiveWorkspaceScopeLabel();
     `)({
+        hydrated,
         getActiveCompany: () => company,
         formatCompanySelectorLabel: () => companyDisplay,
         getActiveWarehouseAssignment: () => assignment,
@@ -43,6 +46,11 @@ test("sub-header does not imply a warehouse when none is selected", () => {
         company: "CODEX PORTAL SYSTEM TEST",
         companyDisplay: "CODEX PORTAL SYSTEM TEST (ON)"
     }), "CODEX PORTAL SYSTEM TEST (ON) | No warehouse selected");
+});
+
+test("desktop scope does not report a missing warehouse before hydration", () => {
+    assert.equal(formatScope({ companyDisplay: "TEST Company", hydrated: false }),
+        "TEST Company | Loading warehouses...");
 });
 
 test("global scope explicitly includes all warehouses", () => {

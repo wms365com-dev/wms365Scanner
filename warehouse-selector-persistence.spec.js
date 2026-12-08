@@ -17,6 +17,7 @@ function createHarness() {
     const setSource = readFunction("setActiveWarehouse", "normalizeProvinceCode");
     const create = new Function("context", `
         let appSessionStateLoaded = context.appSessionStateLoaded;
+        const isMobileView = () => false;
         const ui = context.ui;
         const state = context.state;
         const norm = context.norm;
@@ -80,6 +81,7 @@ test("pre-hydration rendering preserves the warehouse saved for reload", () => {
     harness.refreshActiveWarehouseSelector();
     assert.equal(harness.state.preferences.activeWarehouseCode, "W2");
     assert.equal(harness.ui.activeWarehouse.disabled, true);
+    assert.match(harness.ui.activeWarehouse.innerHTML, /Loading warehouses/);
 
     harness.setAssignments([
         { locationCode: "W1", locationName: "Primary", fulfillmentLocationId: "1", isPrimary: true },
