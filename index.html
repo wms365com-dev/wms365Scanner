@@ -14019,17 +14019,28 @@
         function getInitialSectionFromUrl() {
             const params = new URLSearchParams(window.location.search || "");
             const path = String(window.location.pathname || "").replace(/\/+$/, "").toLowerCase();
-            if (path === "/billing-accounting") {
+            const requestedSection = String(params.get("section") || "").trim().toLowerCase();
+            const knownSection = Object.prototype.hasOwnProperty.call(DESKTOP_SECTION_META, requestedSection);
+            if (path === "/billing-accounting" && !knownSection) {
                 return normalizeSectionForCurrentDevice("billing-finance");
             }
-            const requestedSection = String(params.get("section") || "").trim().toLowerCase();
             if (!requestedSection && getSalesOrderIdFromUrl()) return "orders";
             if (requestedSection === MOBILE_HOME_SECTION) {
                 return isMobileView() ? MOBILE_HOME_SECTION : "home";
             }
-            return Object.prototype.hasOwnProperty.call(DESKTOP_SECTION_META, requestedSection)
-                ? normalizeSectionForCurrentDevice(requestedSection)
-                : "";
+            return knownSection ? normalizeSectionForCurrentDevice(requestedSection) : "";
+        }
+
+        function syncDesktopWorkspaceRoute(section) {
+            if (isMobileView() || !Object.prototype.hasOwnProperty.call(DESKTOP_SECTION_META, section)) return;
+            try {
+                const url = new URL(window.location.href);
+                if (url.searchParams.get("section") === section) return;
+                url.searchParams.set("section", section);
+                window.history.replaceState(window.history.state, "", url);
+            } catch (error) {
+                console.warn("Workspace route could not be updated; continuing with the current page.", error);
+            }
         }
 
         function getSalesOrderIdFromUrl() {
@@ -14476,13 +14487,14 @@
         }
 
         function setSection(section, options = {}) {
-            const { recordHistory = true, focusAnchorId = "", syncOnSectionChange = true } = options;
+            const { recordHistory = true, focusAnchorId = "", syncOnSectionChange = true, syncWorkspaceRoute = true } = options;
             hideMobileAutocomplete();
             const previousSection = activeSection;
             section = syncSectionVisibility(section);
             if (section !== "orders" && section !== "shipped" && getSalesOrderIdFromUrl()) {
                 syncSalesOrderRoute("", { replace: true });
             }
+            if (syncWorkspaceRoute) syncDesktopWorkspaceRoute(section);
             if (isMobileView() && recordHistory && previousSection && previousSection !== section && previousSection !== "home") {
                 mobileSectionHistory.push(previousSection);
                 if (mobileSectionHistory.length > 24) mobileSectionHistory.splice(0, mobileSectionHistory.length - 24);
@@ -27314,7 +27326,7 @@
             const orderId = getSalesOrderIdFromUrl();
             const requestedSection = getInitialSectionFromUrl();
             if (requestedSection && requestedSection !== activeSection) {
-                setSection(requestedSection, { recordHistory: false, syncOnSectionChange: false });
+                setSection(requestedSection, { recordHistory: false, syncOnSectionChange: false, syncWorkspaceRoute: false });
             }
             if (!orderId) {
                 if (activeSection === "orders" || activeSection === "shipped") {

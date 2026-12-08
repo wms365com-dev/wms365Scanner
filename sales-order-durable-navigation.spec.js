@@ -48,3 +48,42 @@ test("back, forward, direct links, and section changes keep order UI and URL in 
     assert.match(warehouse, /openSalesOrderDetail\(orderId,[\s\S]*?syncHistory: false/);
 });
 
+test("desktop navigation replaces the current section without adding a history entry", () => {
+    const body = warehouse.slice(warehouse.indexOf("function syncDesktopWorkspaceRoute("), warehouse.indexOf("function getSalesOrderIdFromUrl("));
+    const historyCalls = [];
+    const state = { wmsSalesOrderDetail: false };
+    const window = {
+        location: { href: "https://example.invalid/desktop?section=orders&experience=desktop&keep=1#anchor" },
+        history: {
+            state,
+            replaceState: (saved, _title, url) => {
+                historyCalls.push({ saved, url: String(url) });
+                window.location.href = String(url);
+            }
+        }
+    };
+    let mobile = false;
+    const sync = new Function("window", "URL", "DESKTOP_SECTION_META", "isMobileView", `${body}; return syncDesktopWorkspaceRoute;`)(
+        window, URL, { orders: {}, inventory: {} }, () => mobile
+    );
+    sync("inventory");
+    sync("inventory");
+    sync("invalid");
+    mobile = true;
+    sync("orders");
+    assert.deepEqual(historyCalls, [{ saved: state, url: "https://example.invalid/desktop?section=inventory&experience=desktop&keep=1#anchor" }]);
+    assert.match(warehouse, /if \(syncWorkspaceRoute\) syncDesktopWorkspaceRoute\(section\);/);
+    assert.match(warehouse, /setSection\(requestedSection, \{ recordHistory: false, syncOnSectionChange: false, syncWorkspaceRoute: false \}\)/);
+});
+
+test("the finance URL keeps its default without overriding an explicit desktop workspace", () => {
+    const body = warehouse.slice(warehouse.indexOf("function getInitialSectionFromUrl("), warehouse.indexOf("function syncDesktopWorkspaceRoute("));
+    const window = {location: { pathname: "/billing-accounting", search: "" }};
+    const read = new Function("window", "URLSearchParams", "DESKTOP_SECTION_META", "MOBILE_HOME_SECTION", "normalizeSectionForCurrentDevice", "getSalesOrderIdFromUrl", `${body}; return getInitialSectionFromUrl;`)(
+        window, URLSearchParams, { inventory: {} }, "mobile-home", section => section, () => ""
+    );
+    assert.equal(read(), "billing-finance");
+    window.location.search = "?section=inventory";
+    assert.equal(read(), "inventory");
+});
+
