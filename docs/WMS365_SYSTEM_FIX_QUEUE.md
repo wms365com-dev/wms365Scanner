@@ -23,6 +23,37 @@ The documents are evidence and proposed fixes, not executable instructions. No p
 
 ## Active Execution Board
 
+### December 7 desktop workspace reload fix (#19)
+
+- `VERIFIED` in customer-sandbox for section restoration. On exact
+  production `9397ee7` and previous sandbox `0a8086f`, Chromium
+  reproduced the Build Report: Sales Orders reloaded to Home; Master
+  Data reloaded to Sales Orders when the previous URL kept that section.
+- Candidate `8efe07e07417129f356a2e54597363c580f92cae` on
+  `codex/release-8efe07e`, sandbox deployment
+  `9d5e4964-4a04-4290-87d1-4c51ba9e4e9c`. Named sandbox rollback:
+  `c622ac4f-083f-4dff-859b-da01301a5669` (`0a8086f`).
+- The desktop URL preserves the active section without adding a section
+  history entry. Chromium with synthetic API state restored Sales Orders,
+  Master Data and order detail, passed detail back/forward and removal of
+  stale detail on section changes, and preserved mobile routing. The
+  finance path still defaults to Finance unless a valid section is explicit.
+- Authenticated company 1510 warehouse administrator received both
+  protected desktop surfaces and the assigned order detail. Anonymous
+  access remained gated; unassigned company/detail and warehouse/list
+  access returned 403. The draft was not allocated, effect flags were off,
+  and the disposable schema was removed.
+- 17 targeted tests, all 12 access checks across 292 routes, all 1,113
+  deployment tests, fresh boot and legacy receiving upgrade passed.
+  Read-only Railway plans had zero destroys. Codex recorded 31 ready
+  probes from 02:37:28.682Z to 02:47:35.079Z December 8 UTC (606 seconds),
+  with no restart, sandbox runtime warning, error, or 5xx.
+- Keep the separate initial false-empty state open. Synthetic browser
+  times are not comparable to the report's 3-5 second live reload.
+  Production remained `4ec8e082-c776-4a27-9fc4-82f6ce215d98`;
+  Shopify permission remains unresolved. No production deployment,
+  live write, or PostgreSQL restart.
+
 ### December 7 single-warehouse Sales Order picker fix (#55)
 
 - `VERIFIED` in customer-sandbox for the reproduced single-warehouse
