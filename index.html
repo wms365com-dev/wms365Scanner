@@ -25238,9 +25238,25 @@
                 <div class="portal-order-shipping-box erp-document-shipping-panel">
                     <div class="header-copy" style="margin-bottom: 0.8rem;">
                         <h3>Purchase Order Documents</h3>
-                        <p class="meta">Customer-uploaded purchase order documents are available here for receiving.</p>
+                        <p class="meta">Bills of lading and packing slips for this purchase order.</p>
                     </div>
-                    ${renderWarehouseDocumentActions(inbound.documents, "No purchase order documents uploaded yet.")}
+                    <div data-warehouse-inbound-document-list>
+                        ${renderWarehouseDocumentActions(inbound.documents, "No purchase order documents uploaded yet.")}
+                    </div>
+                    ${inbound.status === "DRAFT" ? `
+                        <div class="button-row" data-warehouse-inbound-paperwork>
+                            <label>Document type
+                                <select data-warehouse-inbound-document-type>
+                                    <option value="SHIPMENT_PACKING_SLIP">Packing Slip</option>
+                                    <option value="SHIPMENT_BOL">Bill of Lading</option>
+                                </select>
+                            </label>
+                            <label>Choose PDF or image files
+                                <input type="file" accept="application/pdf,image/jpeg,image/png,image/webp" multiple data-warehouse-inbound-document-input>
+                            </label>
+                            <button class="btn ghost mini" type="button" data-upload-warehouse-inbound-paperwork="${attr(inbound.id)}">Upload Documents</button>
+                        </div>
+                    ` : ""}
                 </div>
             `;
 
@@ -26184,6 +26200,40 @@
             });
         }
 
+        async function uploadWarehouseInboundPaperwork(button) {
+            const inboundId = button.dataset.uploadWarehouseInboundPaperwork;
+            const panel = ui.warehouseInboundWorkflowPanel;
+            const picker = button.closest("[data-warehouse-inbound-paperwork]");
+            const input = picker?.querySelector("[data-warehouse-inbound-document-input]");
+            if (!input || String(editingWarehouseInboundId) !== inboundId || panel?.dataset.receivingInboundId !== inboundId) return;
+            const category = picker.querySelector("[data-warehouse-inbound-document-type]")?.value;
+            const messageElement = ui.warehouseInboundMessage;
+            if (!["SHIPMENT_BOL", "SHIPMENT_PACKING_SLIP"].includes(category) || !input.files?.length) {
+                return showMessage(messageElement, "Choose a bill of lading or packing slip to upload.", "error");
+            }
+            return runActionWithFeedback({ button, messageElement, busyLabel: "Uploading...", lockKey: `inbound-paperwork:${inboundId}` }, async () => {
+                const documents = (await readPortalShippingDocuments(input.files)).map((file) => ({
+                    ...file, documentCategory: category
+                }));
+                if (!picker.isConnected || String(editingWarehouseInboundId) !== inboundId) return;
+                const response = await requestJson(`/api/admin/portal-inbounds/${encodeURIComponent(inboundId)}/documents`, {
+                    method: "POST",
+                    body: JSON.stringify({ documents, draftPaperworkOnly: true })
+                });
+                const saved = sanitizePortalInboundRecord(response?.inbound);
+                if (String(saved?.id) !== inboundId || !saved.documents?.length) {
+                    throw new Error("The document upload could not be confirmed.");
+                }
+                portalInboundRecords = portalInboundRecords.map((entry) => String(entry.id) === inboundId
+                    ? { ...entry, documents: saved.documents } : entry);
+                if (!picker.isConnected || String(editingWarehouseInboundId) !== inboundId) return;
+                const list = panel.querySelector("[data-warehouse-inbound-document-list]");
+                if (list) list.innerHTML = renderWarehouseDocumentActions(saved.documents);
+                input.value = "";
+                showMessage(messageElement, "Purchase order documents uploaded.", "success");
+            });
+        }
+
         async function createMobileQuickInbound(event) {
             const button = resolveActionButton(event, ui.mobileQuickInboundCreateBtn);
             const company = getActiveCompany();
@@ -26490,6 +26540,16 @@
         }
 
         async function onPortalInboundsListClick(event) {
+            const paperworkButton = event.target.closest("[data-upload-warehouse-inbound-paperwork]");
+            if (paperworkButton) {
+                try {
+                    await uploadWarehouseInboundPaperwork(paperworkButton);
+                } catch (error) {
+                    if (paperworkButton.isConnected) showMessage(ui.warehouseInboundMessage, error.message, "error");
+                }
+                return;
+            }
+
             const emptyAction = event.target.closest("[data-empty-inbound-action]");
             if (emptyAction) {
                 showPurchaseOrderDocument(null, { scroll: true });

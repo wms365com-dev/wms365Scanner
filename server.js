@@ -5937,12 +5937,14 @@ app.post("/api/admin/portal-inbounds/:id/documents", requireMobileWorkerAction()
                 throw httpError(404, "That purchase order could not be found.");
             }
             await assertAppUserCompanyAccess(client, req.appUser, currentInbound.accountName);
+            await assertAppUserFulfillmentLocationAccess(client, req.appUser, currentInbound.fulfillmentLocationId);
             await assertCompanyFeatureEnabled(client, currentInbound.accountName, COMPANY_FEATURE_KEYS.INBOUND_NOTICES);
             const actor = req.appUser?.full_name || req.appUser?.email || "Warehouse";
             return savePortalInboundDocumentsForAccount(client, currentInbound.accountName, inboundId, req.body || {}, {
                 downloadPathPrefix: "/api/admin/portal-inbound-documents",
                 activityActor: actor,
-                uploadedBy: actor
+                uploadedBy: actor,
+                draftPaperworkOnly: req.body?.draftPaperworkOnly === true
             });
         });
         res.json({ success: true, inbound });
@@ -7897,6 +7899,7 @@ app.get("/api/admin/portal-inbound-documents/:id", async (req, res, next) => {
             throw httpError(404, "That purchase order document could not be found.");
         }
         await assertAppUserCompanyAccess(pool, req.appUser, document.account_name);
+        await assertAppUserFulfillmentLocationAccess(pool, req.appUser, document.fulfillment_location_id);
 
         sendSafeUploadedDocument(res, document, { inline: req.query.preview === "1" });
     } catch (error) {
@@ -24130,6 +24133,7 @@ async function getPortalInboundDocumentById(documentId, client = pool) {
             select
                 d.*,
                 i.account_name,
+                i.fulfillment_location_id,
                 i.inbound_code
             from portal_inbound_documents d
             join portal_inbounds i on i.id = d.inbound_id
@@ -35795,10 +35799,19 @@ async function savePortalInboundDocumentsForAccount(
     {
         downloadPathPrefix = "/api/admin/portal-inbound-documents",
         activityActor = "",
-        uploadedBy = ""
+        uploadedBy = "",
+        draftPaperworkOnly = false
     } = {}
 ) {
     const normalizedAccount = normalizeText(accountName);
+    if (draftPaperworkOnly) {
+        const { rows: [locked] } = await client.query(
+            "select status from portal_inbounds where id = $1 and account_name = $2 for update",
+            [inboundId, normalizedAccount]
+        );
+        if (!locked) throw httpError(404, "That purchase order could not be found.");
+        if (locked.status !== "DRAFT") throw httpError(409, "Only draft purchase orders can use this paperwork upload.");
+    }
     const inbound = await getPortalInboundById(client, inboundId, downloadPathPrefix);
     if (!inbound || normalizeText(inbound.accountName) !== normalizedAccount) {
         throw httpError(404, "That purchase order could not be found.");
@@ -35807,7 +35820,9 @@ async function savePortalInboundDocumentsForAccount(
         throw httpError(400, "Cancelled purchase orders cannot receive new documents.");
     }
 
-    const documents = sanitizePortalOrderDocumentsInput(Array.isArray(rawPayload?.documents) ? rawPayload.documents : []);
+    const documents = draftPaperworkOnly
+        ? readPortalInboundReceivingDocuments(rawPayload)
+        : sanitizePortalOrderDocumentsInput(Array.isArray(rawPayload?.documents) ? rawPayload.documents : []);
     if (!documents.length) {
         throw httpError(400, "Choose at least one PDF or image file to upload.");
     }
