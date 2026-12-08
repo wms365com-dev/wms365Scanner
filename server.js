@@ -12959,6 +12959,10 @@ async function getServerState(client = pool, { billingEventLimit = 1000, appUser
         client.query(`
             select
                 cfl.*,
+                (fl.is_active and coalesce(fl.code, '') <> ''
+                    and cfl.allow_outbound and cfl.allow_storage
+                    and count(*) filter (where fl.is_active and coalesce(fl.code, '') <> '')
+                        over (partition by cfl.account_name) = 1) as allow_explicit_sales_bin,
                 fl.code as location_code,
                 fl.name as location_name,
                 fl.partner_name as partner_name,
@@ -43434,6 +43438,7 @@ function mapCompanyFulfillmentLocationRow(row) {
         defaultPickableBin: row.default_pickable_bin || "",
         fulfillmentLocationId: String(row.fulfillment_location_id),
         portalInventoryRollupLocationId: row.portal_inventory_rollup_location_id == null ? "" : String(row.portal_inventory_rollup_location_id),
+        allowExplicitSalesBin: row.allow_explicit_sales_bin === true,
         locationCode: row.location_code || row.code || "",
         locationName: row.location_name || row.name || "",
         partnerName: row.partner_name || "",
