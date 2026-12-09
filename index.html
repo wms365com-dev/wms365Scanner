@@ -13352,8 +13352,8 @@
             document.getElementById("masterLocationForm").addEventListener("submit", saveMasterLocation);
             document.getElementById("fulfillmentLocationForm")?.addEventListener("submit", saveFulfillmentLocation);
             document.getElementById("companyFulfillmentForm")?.addEventListener("submit", saveCompanyFulfillmentLocation);
-            ui.companyFulfillmentAccount?.addEventListener("change", loadCompanyFulfillmentBinDefaults);
-            ui.companyFulfillmentLocation?.addEventListener("change", loadCompanyFulfillmentBinDefaults);
+            ui.companyFulfillmentAccount?.addEventListener("change", loadCompanyFulfillmentAssignmentFields);
+            ui.companyFulfillmentLocation?.addEventListener("change", loadCompanyFulfillmentAssignmentFields);
             document.getElementById("masterItemForm").addEventListener("submit", saveMasterItem);
             document.getElementById("portalAccessForm").addEventListener("submit", savePortalAccess);
             ui.managePortalCompanyFeaturesBtn?.addEventListener("click", () => {
@@ -29064,6 +29064,7 @@
                     if (ui.companyFulfillmentLocation) {
                         ui.companyFulfillmentLocation.value = entry.code;
                     }
+                    loadCompanyFulfillmentAssignmentFields();
                     renderCompanyFulfillmentAssignments();
                     const nextStep = activeCompany
                         ? ` It is ready under Company Location Assignment for ${activeCompany}; click Assign as Primary to connect it.`
@@ -29079,12 +29080,13 @@
             }
         }
 
-        function loadCompanyFulfillmentBinDefaults() {
+        function loadCompanyFulfillmentAssignmentFields() {
             const company = norm(ui.companyFulfillmentAccount?.value || getActiveCompany());
             const warehouse = norm(ui.companyFulfillmentLocation?.value || "");
             const assignment = (state.masters.companyFulfillmentLocations || []).find((entry) =>
                 norm(entry.accountName) === company && norm(entry.locationCode) === warehouse
             );
+            if (ui.companyFulfillmentNote) ui.companyFulfillmentNote.value = assignment?.note || "";
             document.getElementById("companyDefaultReceivingBin").value = assignment?.defaultReceivingBin || "";
             document.getElementById("companyDefaultPickableBin").value = assignment?.defaultPickableBin || "";
         }
@@ -30020,8 +30022,7 @@
             if (ui.companyFulfillmentLocation) {
                 ui.companyFulfillmentLocation.value = primary?.locationCode || getDefaultFulfillmentLocationCode();
             }
-            if (ui.companyFulfillmentNote) ui.companyFulfillmentNote.value = primary?.note || "";
-            loadCompanyFulfillmentBinDefaults();
+            loadCompanyFulfillmentAssignmentFields();
             renderCompanyFulfillmentAssignments();
         }
 
@@ -30307,6 +30308,7 @@
                 }
                 if (ui.companyFulfillmentAccount) ui.companyFulfillmentAccount.value = company;
                 if (ui.companyFulfillmentLocation) ui.companyFulfillmentLocation.value = norm(useButton.dataset.useFulfillmentLocation || "");
+                loadCompanyFulfillmentAssignmentFields();
                 renderCompanyFulfillmentAssignments();
                 showMessage(ui.catalogMessage, `Ready to assign ${company} to ${ui.companyFulfillmentLocation?.value || "this location"}.`, "info");
             }
