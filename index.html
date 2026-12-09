@@ -10387,7 +10387,7 @@
                         <div class="button-row span-2"><button class="btn secondary" type="submit">Save Expense</button></div>
                     </form>
                 </article>
-                <article class="card workspace-sheet-card"><div class="table-wrap"><table class="report-sheet-table"><thead><tr><th>Date</th><th>Vendor</th><th>Category</th><th>Description</th><th>Before Tax</th><th>Tax</th><th>Total</th><th>Status</th><th>Billable</th></tr></thead><tbody id="financeExpensesBody"></tbody></table></div></article>
+                <article class="card workspace-sheet-card"><div class="table-wrap"><table class="report-sheet-table"><thead><tr><th>Date</th><th>Vendor</th><th>Category</th><th>Description</th><th>Before Tax</th><th>Tax</th><th>Total</th><th>Status</th><th>Method</th><th>Billable</th></tr></thead><tbody id="financeExpensesBody"></tbody></table></div></article>
             </section>
 
             <section class="finance-panel-part hidden" id="financePartVendors" data-finance-part="vendors">
@@ -21172,8 +21172,16 @@
             ["financeEventChargeType", "financeInvoiceLineCharge"].forEach((id) => { if (financeEl(id)) financeEl(id).innerHTML = chargeOptions; });
             if (financeEl("financeEventActivity")) financeEl("financeEventActivity").innerHTML = (financeState.catalog?.activityTypes || []).map((value) => `<option value="${attr(value)}">${esc(value)}</option>`).join("");
             const methodOptions = (financeState.catalog?.paymentMethods || []).map((value) => `<option value="${attr(value)}">${esc(value)}</option>`).join("");
-            ["financePaymentMethod", "financeExpensePaymentMethod"].forEach((id) => { if (financeEl(id)) financeEl(id).innerHTML = `<option value="">Choose method</option>${methodOptions}`; });
-            if (financeEl("financeExpenseCategory")) financeEl("financeExpenseCategory").innerHTML = (financeState.catalog?.expenseCategories || []).map((value) => `<option value="${attr(value)}">${esc(value)}</option>`).join("");
+            const paymentOptions = `<option value="">Choose method</option>${methodOptions}`;
+            if (financeEl("financePaymentMethod")) financeEl("financePaymentMethod").innerHTML = paymentOptions;
+            const categoryOptions = (financeState.catalog?.expenseCategories || []).map((value) => `<option value="${attr(value)}">${esc(value)}</option>`).join("");
+            for (const [id, options] of [["financeExpensePaymentMethod", paymentOptions], ["financeExpenseCategory", categoryOptions]]) {
+                const select = financeEl(id);
+                if (!select) continue;
+                const current = select.value;
+                select.innerHTML = options;
+                if ([...select.options].some((option) => option.value === current)) select.value = current;
+            }
             if (financeEl("financePaymentInvoice")) financeEl("financePaymentInvoice").innerHTML = `<option value="">Unallocated / credit</option>${(financeState.invoices || []).filter((invoice) => invoice.balanceDue > 0).map((invoice) => `<option value="${attr(invoice.id)}">${esc(`${invoice.invoiceNumber} | ${invoice.customerId} | ${money(invoice.balanceDue)}`)}</option>`).join("")}`;
             if (financeEl("financeBankTransactionAccount")) financeEl("financeBankTransactionAccount").innerHTML = (financeState.bankAccounts || []).map((account) => `<option value="${attr(account.id)}">${esc(account.accountName)}</option>`).join("");
             ["financeEventDate", "financeInvoiceDate", "financePaymentDate", "financeExpenseDate", "financeBankTransactionDate"].forEach((id) => {
@@ -21251,7 +21259,7 @@
 
         function renderFinanceExpenses() {
             const rows = filteredFinanceRows(financeState.expenses || [], "expenseDate");
-            if (financeEl("financeExpensesBody")) financeEl("financeExpensesBody").innerHTML = rows.map((expense) => `<tr><td>${esc(formatDate(expense.expenseDate))}</td><td>${esc(expense.vendor)}</td><td>${esc(expense.expenseCategory)}</td><td>${esc(expense.description)}</td><td>${esc(money(expense.amountBeforeTax))}</td><td>${esc(money(expense.taxAmount))}</td><td>${esc(money(expense.totalAmount))}</td><td>${esc(expense.paymentStatus)}</td><td>${expense.billable ? "Yes" : "No"}</td></tr>`).join("") || `<tr><td colspan="9">No expenses yet.</td></tr>`;
+            if (financeEl("financeExpensesBody")) financeEl("financeExpensesBody").innerHTML = rows.map((expense) => `<tr><td>${esc(formatDate(expense.expenseDate))}</td><td>${esc(expense.vendor)}</td><td>${esc(expense.expenseCategory)}</td><td>${esc(expense.description)}</td><td>${esc(money(expense.amountBeforeTax))}</td><td>${esc(money(expense.taxAmount))}</td><td>${esc(money(expense.totalAmount))}</td><td>${esc(expense.paymentStatus)}</td><td>${esc(expense.paymentMethod || "-")}</td><td>${expense.billable ? "Yes" : "No"}</td></tr>`).join("") || `<tr><td colspan="10">No expenses yet.</td></tr>`;
         }
 
         function renderFinanceVendors() {
