@@ -118,6 +118,46 @@ test("warehouse UI saves shipment proof independently before final closeout", ()
     assert.match(warehouseUi, /const documents = \[\];/);
 });
 
+test("closeout redraw preserves only unsaved edits against the same saved value", () => {
+    const source = fs.readFileSync(path.join(__dirname, "index.html"), "utf8");
+    const start = source.indexOf("        function getWarehouseCloseoutEditFields(");
+    const end = source.indexOf("        function renderWarehouseSalesOrderWorkflow(", start);
+    assert.ok(start >= 0 && end > start);
+    const updatedMethods = [];
+    const [capture, restore] = vm.runInNewContext(`${source.slice(start, end)}
+        [getWarehouseCloseoutEditFields, restoreWarehouseCloseoutEdits]`, {
+        updatePortalShipmentMethodPanel: (field) => updatedMethods.push(field.value)
+    });
+
+    const field = (name, defaultValue, value, { id, disabled = false, options } = {}) => ({
+        defaultValue, value, dataset: { orderLineId: id }, disabled, options,
+        tagName: options ? "SELECT" : "INPUT",
+        getAttributeNames: () => [name], hasAttribute: (key) => key === name
+    });
+    const panel = (...fields) => ({ querySelectorAll: () => fields });
+    const methodOptions = [{ value: "PARCEL" }, { value: "LTL_FREIGHT", defaultSelected: true }];
+    const before = capture(panel(
+        field("data-portal-ship-carrier", "Saved carrier", "", {}),
+        field("data-portal-ship-method", "", "PARCEL", { options: methodOptions }),
+        field("data-portal-ship-line-qty", "5", "2", { id: "11" }),
+        field("data-portal-ship-line-qty", "7", "4", { id: "12" }),
+        field("data-portal-ship-note", "Original", "Original"),
+        field("data-portal-actual-ship-weight", "40", "100")
+    ));
+    const newFields = [
+        field("data-portal-ship-carrier", "Saved carrier", "Saved carrier"),
+        field("data-portal-ship-method", "", "LTL_FREIGHT", { options: methodOptions }),
+        field("data-portal-ship-line-qty", "7", "7", { id: "12" }),
+        field("data-portal-ship-line-qty", "3", "3", { id: "11" }),
+        field("data-portal-ship-line-qty", "6", "6", { id: "13" }),
+        field("data-portal-ship-note", "Updated by server", "Updated by server"),
+        field("data-portal-actual-ship-weight", "40", "40", { disabled: true })
+    ];
+    restore(panel(...newFields), before);
+    assert.deepEqual(newFields.map((entry) => entry.value), ["", "PARCEL", "4", "3", "6", "Updated by server", "40"]);
+    assert.deepEqual(updatedMethods, ["PARCEL"]);
+});
+
 test("shipment closeout requires packing slip quantity confirmation", () => {
     assert.throws(
         () => assertPortalShipmentCloseoutReviewConfirmed({ packingSlipQuantityConfirmed: false }),

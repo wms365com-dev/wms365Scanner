@@ -23507,6 +23507,32 @@
             }
         }
 
+        function getWarehouseCloseoutEditFields(panel) {
+            const fields = new Map();
+            for (const field of panel?.querySelectorAll("input:not([type=file]), select") || []) {
+                const attribute = field.getAttributeNames().find((name) => name.startsWith("data-portal-"));
+                if (!attribute) continue;
+                const key = `${attribute}:${field.dataset.orderLineId || ""}`;
+                const savedValue = field.tagName === "SELECT"
+                    ? (Array.from(field.options).find((option) => option.defaultSelected) || field.options[0])?.value
+                    : field.defaultValue;
+                fields.set(key, { field, savedValue, value: field.value });
+            }
+            return fields;
+        }
+
+        function restoreWarehouseCloseoutEdits(panel, previousFields) {
+            let restoredMethod = null;
+            for (const [key, current] of getWarehouseCloseoutEditFields(panel)) {
+                const previous = previousFields.get(key);
+                if (!previous || current.field.disabled || previous.value === previous.savedValue
+                    || previous.savedValue !== current.savedValue) continue;
+                current.field.value = previous.value;
+                if (current.field.hasAttribute("data-portal-ship-method")) restoredMethod = current.field;
+            }
+            if (restoredMethod) updatePortalShipmentMethodPanel(restoredMethod);
+        }
+
         function renderWarehouseSalesOrderWorkflow(order = null) {
             if (!ui.warehouseOrderWorkflowPanel) return;
             if (!order?.id) {
@@ -23515,6 +23541,14 @@
                 return;
             }
 
+            const closeoutScope = order.status === "STAGED"
+                ? `${order.id}:${order.fulfillmentLocationId || ""}:${order.accountName || ""}`
+                : "";
+            const priorCloseout = ui.warehouseOrderWorkflowPanel.querySelector("[data-warehouse-closeout-draft]");
+            // A proof upload redraws the form, but it does not save closeout inputs.
+            const closeoutEdits = closeoutScope && priorCloseout?.dataset.warehouseCloseoutDraft === closeoutScope
+                ? getWarehouseCloseoutEditFields(priorCloseout)
+                : null;
             const isDraft = order.status === "DRAFT";
             const canPrintWorkflowDocuments = !["DRAFT", "CANCELLED", "ARCHIVED"].includes(order.status);
             const canManageOrderDocuments = !["CANCELLED", "ARCHIVED"].includes(order.status);
@@ -23667,7 +23701,7 @@
                 </div>
             ` : "";
             const shippingPanel = (order.status === "STAGED" || order.status === "SHIPPED") ? `
-                <div class="portal-order-shipping-box erp-document-shipping-panel">
+                <div class="portal-order-shipping-box erp-document-shipping-panel" ${closeoutScope ? `data-warehouse-closeout-draft="${attr(closeoutScope)}"` : ""}>
                     <div class="form-grid compact-grid">
                         <label class="field">
                             <span>Ship Date</span>
@@ -23852,6 +23886,9 @@
                 ${documentsPanel}
                 ${shippingPanel}
             `;
+            if (closeoutEdits) {
+                restoreWarehouseCloseoutEdits(ui.warehouseOrderWorkflowPanel.querySelector("[data-warehouse-closeout-draft]"), closeoutEdits);
+            }
         }
 
         function warehouseShipToAddressSummary(entry) {
