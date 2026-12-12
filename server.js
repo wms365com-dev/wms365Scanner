@@ -36662,18 +36662,41 @@ async function reallocatePortalOrderToActualPalletLocations(client, order, picke
         throw httpError(409, `Order ${order.orderCode || makePortalOrderCode(orderId)} has no active inventory allocation. Reopen and release the order before marking it picked.`);
     }
     const requestedLocations = requestedPallets.map((pallet) => normalizeText(pallet.location).toUpperCase());
+    const allocationSkus = [...new Set(allocations.map((allocation) => normalizeText(allocation.sku)).filter(Boolean))];
+    const multiSku = allocationSkus.length > 1;
+    if (!allocationSkus.length) {
+        throw httpError(409, "The saved pallet allocation does not identify its SKU.");
+    }
     // A bulk bin can hold several already-allocated pallets on one inventory line.
     const grouped = allocations.length === 1 && requestedPallets.length > 1
         && Number(allocations[0].allocated_quantity) === requestedPallets.length
         && normalizeText(allocations[0].inventory_tracking_level).toUpperCase() === "PALLET"
         && requestedLocations.every((location) => location && location === normalizeText(allocations[0].location).toUpperCase());
-    if (!grouped && (allocations.length !== requestedPallets.length || allocations.some((allocation) => Number(allocation.allocated_quantity) !== 1))) {
+    if (!multiSku && !grouped && (allocations.length !== requestedPallets.length || allocations.some((allocation) => Number(allocation.allocated_quantity) !== 1))) {
         throw httpError(409, "The saved pallet count does not match this order's one-pallet-per-location allocation. Reopen and release the order before recording actual pallet bins.");
     }
-
-    const allocationSkus = [...new Set(allocations.map((allocation) => normalizeText(allocation.sku)).filter(Boolean))];
-    if (allocationSkus.length !== 1) {
-        throw httpError(409, "Actual pallet-bin substitution currently requires one SKU per order. Split the order by SKU or ask a lead to correct the allocations.");
+    const reservedPalletsByLocation = new Map();
+    if (multiSku) {
+        const hasValidReservations = allocations.every((allocation) => {
+            const count = Number(allocation.allocated_quantity);
+            return Number.isSafeInteger(count) && count > 0 && allocation.inventory_line_id
+                && normalizeText(allocation.location) && normalizeText(allocation.sku)
+                && normalizeText(allocation.inventory_tracking_level).toUpperCase() === "PALLET";
+        });
+        if (!hasValidReservations || allocations.reduce((sum, row) => sum + Number(row.allocated_quantity), 0) !== requestedLocations.length) {
+            throw httpError(409, "The pallet count does not match the saved multi-SKU reservations.");
+        }
+        // A multi-SKU request confirms the existing reserved bins, never a substitution.
+        for (const allocation of allocations) {
+            const location = normalizeText(allocation.location).toUpperCase();
+            if (!reservedPalletsByLocation.has(location)) reservedPalletsByLocation.set(location, []);
+            const pallets = reservedPalletsByLocation.get(location);
+            for (let i = 0; i < Number(allocation.allocated_quantity); i++) pallets.push(allocation);
+        }
+    }
+    const expectedAllocations = multiSku ? requestedLocations.map((location) => reservedPalletsByLocation.get(location)?.pop()) : [];
+    if (multiSku && expectedAllocations.some((allocation) => !allocation)) {
+        throw httpError(409, "Use the saved pallet bins for a multi-SKU pick. Ask a lead to correct the allocations before substituting a bin.");
     }
 
     const fulfillmentLocation = await resolveFulfillmentLocationForWarehouseRule(client, order);
@@ -36698,12 +36721,13 @@ async function reallocatePortalOrderToActualPalletLocations(client, order, picke
             from inventory_lines i
             left join bin_locations bl on upper(bl.code) = upper(i.location)
             where i.account_name = $1
-              and i.sku = $2
+              and i.sku = any($2::text[])
               and upper(i.location) = any($3::text[])
+              and ($4::bigint[] is null or i.id = any($4::bigint[]))
             order by i.location asc, i.id asc
             for update of i
         `,
-        [accountName, allocationSkus[0], requestedLocations]
+        [accountName, allocationSkus, requestedLocations, multiSku ? allocations.map((row) => row.inventory_line_id) : null]
     );
 
     const candidateIds = inventoryResult.rows.map((row) => toPositiveInt(row.id)).filter((id) => id > 0);
@@ -36738,8 +36762,13 @@ async function reallocatePortalOrderToActualPalletLocations(client, order, picke
         const palletNumber = index + 1;
         const location = requestedLocations[index];
         const candidates = rowsByLocation.get(location) || [];
+        const expected = expectedAllocations[index];
         const validCandidates = candidates.filter((row) => {
             if (grouped && String(row.id) !== String(allocations[0].inventory_line_id)) return false;
+            if (expected && (String(row.id) !== String(expected.inventory_line_id)
+                || normalizeText(row.sku) !== normalizeText(expected.sku)
+                || normalizeText(row.lot_number) !== normalizeText(expected.lot_number)
+                || normalizeDateOnly(row.expiration_date) !== normalizeDateOnly(expected.expiration_date))) return false;
             if (row.bin_is_pickable !== true) return false;
             if (NON_PICKABLE_LOCATION_TYPES.has(normalizeText(row.bin_location_type || "STORAGE"))) return false;
             if (normalizeText(row.bin_account_name) && normalizeText(row.bin_account_name) !== accountName) return false;
@@ -36754,17 +36783,17 @@ async function reallocatePortalOrderToActualPalletLocations(client, order, picke
             expirationTracked: validCandidates.some((row) => normalizeDateOnly(row.expiration_date))
         })[0];
         if (!targetRow) {
-            const knownRow = candidates[0];
+            const knownRow = expected ? candidates.find((row) => String(row.id) === String(expected.inventory_line_id)) : candidates[0];
             if (knownRow && (knownRow.bin_is_pickable !== true || NON_PICKABLE_LOCATION_TYPES.has(normalizeText(knownRow.bin_location_type || "STORAGE")))) {
                 throw httpError(409, `Pallet ${palletNumber} bin ${location} is not pickable. Move the pallet to a pickable storage bin before marking the order picked.`);
             }
-            throw httpError(409, `Pallet ${palletNumber} bin ${location} does not have one uncommitted pallet of ${allocationSkus[0]} for ${accountName}.`);
+            throw httpError(409, `Pallet ${palletNumber} bin ${location} does not have one uncommitted pallet of ${expected?.sku || allocationSkus[0]} for ${accountName}.`);
         }
         selectedQuantityByInventoryLine.set(String(targetRow.id), (selectedQuantityByInventoryLine.get(String(targetRow.id)) || 0) + 1);
         targetRows.push(targetRow);
     }
 
-    if (grouped) return [];
+    if (grouped || multiSku) return [];
     const changedAllocations = [];
     for (let index = 0; index < allocations.length; index += 1) {
         const allocation = allocations[index];
