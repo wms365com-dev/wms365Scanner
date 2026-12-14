@@ -5812,6 +5812,27 @@ app.post("/api/admin/portal-orders/:id/print-events", async (req, res, next) => 
     }
 });
 
+app.put("/api/admin/portal-orders/:id/staged-shipment-method", requireWarehouseAdmin(), async (req, res, next) => {
+    try {
+        const orderId = toPositiveInt(req.params.id);
+        if (!orderId) throw httpError(400, "A valid order id is required.");
+        const order = await withTransaction(async (client) => {
+            const accountName = await getPortalOrderAccountNameById(client, orderId);
+            const { fulfillmentLocationIds } = await assertAppUserCustomerWarehouseAccess(client, req.appUser, {
+                accountName, orderId, resourceType: "PORTAL_ORDER_SHIPMENT_METHOD"
+            });
+            await assertCompanyFeatureEnabled(client, accountName, COMPANY_FEATURE_KEYS.ORDER_ENTRY);
+            await saveStagedPortalOrderShipmentMethod(client, orderId, accountName, req.body, req.appUser);
+            const updated = await getPortalOrderById(client, orderId, accountName, "/api/admin/portal-order-documents");
+            return scopePortalOrderToFulfillmentLocationIds(updated, fulfillmentLocationIds || []);
+        });
+        res.setHeader("Cache-Control", "no-store");
+        res.json({ success: true, order });
+    } catch (error) {
+        next(error);
+    }
+});
+
 app.post("/api/admin/portal-orders/:id/bill-of-lading/prepare", async (req, res, next) => {
     try {
         const orderId = toPositiveInt(req.params.id);
@@ -22512,6 +22533,8 @@ async function savePortalOrderDocumentsForAccount(
     } = {}
 ) {
     const normalizedAccount = normalizeText(accountName);
+    // Hold the same order lock as staged method changes before inspecting or saving proof.
+    await client.query("select id from portal_orders where id=$1 and account_name=$2 for update", [orderId, normalizedAccount]);
     const order = await getPortalOrderById(client, orderId, normalizedAccount, downloadPathPrefix);
     if (!order) {
         throw httpError(404, "That order could not be found.");
@@ -41996,6 +42019,59 @@ async function backfillShipmentTrackers({ batchSize = 1000 } = {}) {
     }
     if (result.rowCount) console.log(`Created carrier tracking records for ${result.rowCount} shipped warehouse shipment(s).`);
     return { processed: result.rowCount };
+}
+
+async function saveStagedPortalOrderShipmentMethod(client, orderId, accountName, input = {}, appUser = null) {
+    const method = input?.shipmentMethod;
+    const expected = input?.expectedShipmentMethod;
+    const methods = Object.values(PORTAL_ORDER_SHIPMENT_METHODS);
+    if (!methods.includes(method) || !methods.includes(expected)) throw httpError(400, "Select a valid shipment type.");
+
+    const { rows: [order] } = await client.query(
+        `select order_code, status, shipment_method, fulfillment_location_id, archived_at, shipped_at, routed_at,
+                shipped_tracking_reference, ship_to_address1, ship_to_city, ship_to_state, ship_to_postal_code, ship_to_country
+         from portal_orders where id=$1 and account_name=$2 for update`, [orderId, accountName]
+    );
+    if (!order) throw httpError(404, "That sales order could not be found.");
+    if (order.status !== "STAGED" || order.archived_at || order.shipped_at) {
+        throw httpError(409, "Only a staged order can change shipment type here.");
+    }
+    const { rows: shipments } = await client.query(
+        `select id, account_name, fulfillment_location_id, status, shipment_method, shipped_at, tracking_reference,
+                bol_reference, package_count_reference_hash, package_count_verified_at
+         from warehouse_shipments where order_id=$1 and status<>'CANCELLED'
+         order by id for update`, [orderId]
+    );
+    const [shipment] = shipments;
+    if (shipments.length !== 1 || shipment.account_name !== accountName || shipment.status !== "STAGED" || shipment.shipped_at
+        || String(shipment.fulfillment_location_id) !== String(order.fulfillment_location_id)
+        || order.shipment_method !== shipment.shipment_method) {
+        throw httpError(409, "Shipment type can only be changed for one staged warehouse shipment with a matching order type.");
+    }
+    await assertAppUserFulfillmentLocationAccess(client, appUser, shipment.fulfillment_location_id);
+    if (order.shipment_method === method) return;
+    if (order.shipment_method !== expected) throw httpError(409, "Shipment type changed. Reload the order and try again.");
+
+    const { rows: [evidence] } = await client.query(
+        `select exists(select 1 from order_routing_requests where order_id=$1) as routed,
+                exists(select 1 from portal_order_documents where order_id=$1
+                       and (warehouse_shipment_id is not null or document_category=any($2::text[]))) as proof`,
+        [orderId, [PORTAL_ORDER_DOCUMENT_CATEGORIES.SHIPPING_LABEL, ...REQUIRED_SHIPMENT_DOCUMENT_CATEGORIES]]
+    );
+    if (order.routed_at || order.shipped_tracking_reference || shipment.tracking_reference || shipment.bol_reference
+        || shipment.package_count_reference_hash || shipment.package_count_verified_at || evidence?.routed || evidence?.proof) {
+        throw httpError(409, "Shipment type cannot be changed after routing, tracking, or shipment proof is recorded.");
+    }
+    if (method !== PORTAL_ORDER_SHIPMENT_METHODS.CUSTOMER_PICKUP
+        && ![order.ship_to_address1, order.ship_to_city, order.ship_to_state, order.ship_to_postal_code, order.ship_to_country].every(normalizeFreeText)) {
+        throw httpError(400, "A full ship-to address is required to change to a delivery shipment type.");
+    }
+
+    const orderUpdate = await client.query("update portal_orders set shipment_method=$3, updated_at=now() where id=$1 and account_name=$2", [orderId, accountName, method]);
+    const shipmentUpdate = await client.query("update warehouse_shipments set shipment_method=$3, updated_at=now() where id=$1 and order_id=$2", [shipment.id, orderId, method]);
+    if (orderUpdate.rowCount !== 1 || shipmentUpdate.rowCount !== 1) throw httpError(409, "Shipment type could not be saved. Reload the order and try again.");
+    const actor = appUser?.full_name || appUser?.email || "Warehouse";
+    await insertActivity(client, "shipment", `Changed shipment type on order ${order.order_code || orderId}`, `${accountName} | ${expected} to ${method} | ${actor}`);
 }
 
 async function preparePortalOrderBillOfLading(client, fullOrder, scopedOrder, input = {}, appUser = null) {

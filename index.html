@@ -23802,6 +23802,7 @@
                     ${packageVerificationMessage ? `<div class="status-banner ${packageVerificationNeedsReview ? "error" : (verifiedPackageCount > 0 ? "success" : "info")}" role="status" style="margin-top:0.8rem;">${esc(packageVerificationMessage)}</div>` : ""}
                     <div class="quick-meta" data-portal-ship-help="${attr(order.id)}">${esc(shippingHelpText)}</div>
                     <div class="quick-row-actions">
+                        ${canSaveStagedShipmentMethod(order) ? `<button class="btn secondary" type="button" data-save-staged-shipment-method="${attr(order.id)}">Save Shipment Type</button>` : ""}
                         <button class="btn ${order.status === "STAGED" ? "" : "secondary"}" type="button" data-portal-ship-confirmation="${attr(order.id)}" data-portal-transition="${attr(order.status === "STAGED" ? "SHIPPED" : "SAVE")}" ${insufficientLines.length ? "disabled" : ""}>${order.status === "STAGED" ? "Mark Shipped" : "Save Shipping Confirmation"}</button>
                     </div>
                 </div>
@@ -24324,6 +24325,12 @@
                 showMessage(ui.warehouseOrderMessage, error.message, "error");
                 return null;
             }
+        }
+
+        function canSaveStagedShipmentMethod(order) {
+            return ["ADMIN", "WAREHOUSE_ADMIN", "SUPER_ADMIN"].includes(norm(getCurrentAppUser()?.role))
+                && order?.status === "STAGED" && !order.warehouseAccessScoped && !order.shippedAt
+                && order.warehouseShipments?.length === 1 && order.warehouseShipments[0].status === "STAGED";
         }
 
         function canCorrectWarehouseOrderShipTo(order) {
@@ -28671,6 +28678,34 @@
                         if (fileInput) fileInput.value = "";
                         applyPortalOrderUpdate(response?.order, `Uploaded ${documents.length} label/document${documents.length === 1 ? "" : "s"} to ${response?.order?.orderCode || orderId}.`, actionMessageElement);
                         queuePortalOrderRefresh();
+                    });
+                } catch (error) {
+                    showMessage(actionMessageElement, error.message, "error");
+                }
+                return;
+            }
+
+            const methodSave = event.target.closest("[data-save-staged-shipment-method]");
+            if (methodSave) {
+                const orderId = methodSave.dataset.saveStagedShipmentMethod;
+                const order = getPortalOrderById(orderId);
+                const panel = methodSave.closest(".erp-document-shipping-panel");
+                const shipmentMethod = panel?.querySelector("[data-portal-ship-method]")?.value;
+                if (!shipmentMethod || !canSaveStagedShipmentMethod(order)) return;
+                try {
+                    await runActionWithFeedback({
+                        button: methodSave,
+                        busyLabel: "Saving...",
+                        messageElement: actionMessageElement,
+                        lockKey: `portal-order-ship-${orderId}`,
+                        scopeBusy: true,
+                        scopeElement: panel
+                    }, async () => {
+                        const response = await requestJson(`/api/admin/portal-orders/${encodeURIComponent(orderId)}/staged-shipment-method`, {
+                            method: "PUT",
+                            body: JSON.stringify({ shipmentMethod, expectedShipmentMethod: normalizeShipmentMethod(order.shipmentMethod) })
+                        });
+                        applyPortalOrderUpdate(response.order, "Shipment type saved.", actionMessageElement);
                     });
                 } catch (error) {
                     showMessage(actionMessageElement, error.message, "error");
