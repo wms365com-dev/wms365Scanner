@@ -48,3 +48,51 @@ test("back, forward, direct links, and section changes keep order UI and URL in 
     assert.match(warehouse, /openSalesOrderDetail\(orderId,[\s\S]*?syncHistory: false/);
 });
 
+test("desktop navigation preserves the workspace on reload without adding a history entry", () => {
+    const body = warehouse.slice(warehouse.indexOf("function getInitialSectionFromUrl("), warehouse.indexOf("function getSalesOrderIdFromUrl("));
+    const historyCalls = [];
+    const state = { wmsSalesOrderDetail: false };
+    const window = {
+        location: new URL("https://example.invalid/desktop?experience=desktop&keep=1#anchor"),
+        history: {
+            state,
+            replaceState: (saved, _title, url) => {
+                historyCalls.push({ saved, url: String(url) });
+                window.location = new URL(url);
+            }
+        }
+    };
+    let mobile = false;
+    const { read, sync } = new Function("window", "URL", "URLSearchParams", "DESKTOP_SECTION_META", "MOBILE_HOME_SECTION", "normalizeSectionForCurrentDevice", "getSalesOrderIdFromUrl", "isMobileView", `${body}; return {read: getInitialSectionFromUrl, sync: syncDesktopWorkspaceRoute};`)(
+        window, URL, URLSearchParams, { orders: {}, inventory: {} }, "mobile-home", section => section, () => "", () => mobile
+    );
+    assert.equal(read(), "");
+    sync("orders");
+    assert.equal(read(), "orders");
+    sync("inventory");
+    assert.equal(read(), "inventory");
+    sync("inventory");
+    sync("invalid");
+    mobile = true;
+    sync("orders");
+    assert.deepEqual(historyCalls, [
+        { saved: state, url: "https://example.invalid/desktop?experience=desktop&keep=1&section=orders#anchor" },
+        { saved: state, url: "https://example.invalid/desktop?experience=desktop&keep=1&section=inventory#anchor" }
+    ]);
+    assert.match(warehouse, /if \(syncWorkspaceRoute\) syncDesktopWorkspaceRoute\(section\);/);
+    assert.match(warehouse, /setSection\(requestedSection, \{ recordHistory: false, syncOnSectionChange: false, syncWorkspaceRoute: false \}\)/);
+});
+
+test("finance URL retains its default and accepts only an explicit known workspace", () => {
+    const body = warehouse.slice(warehouse.indexOf("function getInitialSectionFromUrl("), warehouse.indexOf("function syncDesktopWorkspaceRoute("));
+    const window = { location: { pathname: "/billing-accounting", search: "" } };
+    const read = new Function("window", "URLSearchParams", "DESKTOP_SECTION_META", "MOBILE_HOME_SECTION", "normalizeSectionForCurrentDevice", "getSalesOrderIdFromUrl", `${body}; return getInitialSectionFromUrl;`)(
+        window, URLSearchParams, { inventory: {} }, "mobile-home", section => section, () => ""
+    );
+    assert.equal(read(), "billing-finance");
+    window.location.search = "?section=invalid";
+    assert.equal(read(), "billing-finance");
+    window.location.search = "?section=inventory";
+    assert.equal(read(), "inventory");
+});
+
