@@ -23622,7 +23622,7 @@
                         <h3>Order Documents / Labels</h3>
                         <p class="meta">Customer-uploaded labels and order documents are available here as soon as the order is released.</p>
                     </div>
-                    ${renderWarehouseDocumentActions(order.documents, "No order documents or labels saved yet.")}
+                    <div data-draft-order-attachments="${attr(order.id)}">${renderWarehouseDocumentActions(order.documents, "No order documents or labels saved yet.", order.status === "DRAFT" ? order.id : "")}</div>
                     ${canManageOrderDocuments ? `
                         <div class="form-grid compact-grid" style="margin-top:0.8rem;">
                             <label class="field span-2">
@@ -28164,7 +28164,7 @@
             if (help) help.textContent = `Shipment Type changed to Parcel because ${input.value.trim()} is a parcel carrier. ${shipmentCloseoutHelpText("PARCEL")}`;
         }
 
-        function renderWarehouseDocumentActions(documents = [], emptyText = "No documents uploaded yet.") {
+        function renderWarehouseDocumentActions(documents = [], emptyText = "No documents uploaded yet.", draftOrderId = "") {
             if (!Array.isArray(documents) || !documents.length) {
                 return `<div class="quick-meta">${esc(emptyText)}</div>`;
             }
@@ -28181,6 +28181,7 @@
                                 <div class="button-row">
                                     ${isPreviewableWarehouseDocument(fileName, fileType) ? `<button class="btn ghost mini" type="button" data-preview-warehouse-document="${attr(document.downloadUrl)}" data-document-name="${attr(fileName)}" data-document-type="${attr(fileType)}">Preview</button>` : ""}
                                     <a class="btn ghost mini portal-order-doc-link" href="${attr(document.downloadUrl)}" target="_blank" rel="noopener">Download</a>
+                                    ${draftOrderId && document.canRemoveFromDraft === true ? `<button class="btn ghost mini" type="button" data-remove-draft-attachment="${attr(document.id)}" data-draft-order-id="${attr(draftOrderId)}" aria-label="Delete attachment: ${attr(fileName)}">Delete Attachment</button>` : ""}
                                 </div>
                             </div>
                         `;
@@ -28611,6 +28612,36 @@
                     });
                 } catch (error) {
                     showMessage(actionMessageElement, error.message, "error");
+                }
+                return;
+            }
+
+            const removeAttachmentButton = event.target.closest("[data-remove-draft-attachment]");
+            if (removeAttachmentButton) {
+                const { draftOrderId, removeDraftAttachment: attachmentId } = removeAttachmentButton.dataset;
+                const current = getPortalOrderById(draftOrderId);
+                const attachment = current?.documents?.find((document) => document.id === attachmentId);
+                if (current?.status !== "DRAFT" || attachment?.canRemoveFromDraft !== true) return;
+                if (!window.confirm(`Delete "${attachment.fileName}" from this draft sales order?`)) return;
+                const list = removeAttachmentButton.closest("[data-draft-order-attachments]");
+                try {
+                    await runActionWithFeedback({
+                        button: removeAttachmentButton,
+                        busyLabel: "Deleting...",
+                        messageElement: actionMessageElement,
+                        lockKey: `draft-order-attachment-${draftOrderId}`
+                    }, async () => {
+                        const response = await requestJson(`/api/admin/portal-orders/${encodeURIComponent(draftOrderId)}/documents/${encodeURIComponent(attachmentId)}`, {
+                            method: "DELETE"
+                        });
+                        const updated = mergePortalOrderRecord(response?.order);
+                        if (updated && list?.isConnected) {
+                            list.innerHTML = renderWarehouseDocumentActions(updated.documents, "No order documents or labels saved yet.", updated.status === "DRAFT" ? updated.id : "");
+                            showMessage(actionMessageElement, "Attachment deleted.", "success");
+                        }
+                    });
+                } catch (error) {
+                    if (list?.isConnected) showMessage(actionMessageElement, error.message, "error");
                 }
                 return;
             }
@@ -34282,6 +34313,7 @@
                 fileType: String(item.fileType || item.file_type || "").trim(),
                 fileSize: Number(item.fileSize || item.file_size || 0) || 0,
                 documentCategory: norm(item.documentCategory || item.document_category || "GENERAL"),
+                canRemoveFromDraft: item.canRemoveFromDraft === true,
                 uploadedBy: String(item.uploadedBy || item.uploaded_by || "").trim(),
                 createdAt: typeof item.createdAt === "string" ? item.createdAt : (typeof item.created_at === "string" ? item.created_at : ""),
                 downloadUrl

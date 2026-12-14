@@ -404,7 +404,7 @@ const DATABASE_HEALTH_TIMEOUT_MS = Math.max(1000, Number.parseInt(readEnv("DATAB
 const DATABASE_HEALTH_WATCHDOG_INTERVAL_MS = Math.max(10000, Number.parseInt(readEnv("DATABASE_HEALTH_WATCHDOG_INTERVAL_MS", "30000") || "30000", 10) || 30000);
 const DATABASE_HEALTH_WATCHDOG_FAILURE_LIMIT = Math.max(2, Number.parseInt(readEnv("DATABASE_HEALTH_WATCHDOG_FAILURE_LIMIT", "3") || "3", 10) || 3);
 const DATABASE_INITIALIZATION_LOCK_KEY = "wms365:database-initialization:v1";
-const DATABASE_SCHEMA_VERSION = "2026-12-05-portal-inbound-delivery-plan-v1";
+const DATABASE_SCHEMA_VERSION = "2026-12-10-warehouse-order-creator-v1";
 const PORTAL_INBOUND_STATUS_VALUES = ["DRAFT", "SUBMITTED", "ARRIVED", "RECEIVED",
     "RECEIVED_PENDING_PUTAWAY", "PARTIALLY_PUTAWAY", "PUTAWAY_COMPLETE", "CANCELLED"];
 const PORTAL_INBOUND_STATUS_CHECK = "portal_inbounds_status_check";
@@ -482,6 +482,7 @@ const DATABASE_SCHEMA_REQUIRED_COLUMNS = Object.freeze([
     ["portal_orders", "shipment_method"],
     ["portal_orders", "planned_carrier_name"],
     ["portal_orders", "planned_service_level"],
+    ["portal_orders", "created_by_app_user_id"],
     ["portal_orders", "picked_pallet_details"],
     ["portal_inbounds", "status"],
     ["portal_ship_to_addresses", "verification_status"],
@@ -5650,7 +5651,8 @@ app.get("/api/admin/portal-orders/:id", async (req, res, next) => {
                 resourceId: orderId
             });
             const fullOrder = await getPortalOrderById(client, orderId, accountName, "/api/admin/portal-order-documents");
-            return fullOrder ? scopePortalOrderToFulfillmentLocationIds(fullOrder, explicitLocationIds || []) : null;
+            const scopedOrder = fullOrder ? scopePortalOrderToFulfillmentLocationIds(fullOrder, explicitLocationIds || []) : null;
+            return addWarehouseDraftAttachmentControls(client, scopedOrder, req.appUser);
         });
         if (!order) {
             throw httpError(404, "That sales order could not be found.");
@@ -5732,12 +5734,29 @@ app.post("/api/admin/portal-orders/:id/documents", async (req, res, next) => {
                 throw httpError(404, "That sales order could not be found.");
             }
             const actor = req.appUser?.full_name || req.appUser?.email || "Warehouse";
-            return savePortalOrderDocumentsForAccount(client, accountName, orderId, req.body || {}, {
+            const updated = await savePortalOrderDocumentsForAccount(client, accountName, orderId, req.body || {}, {
                 downloadPathPrefix: "/api/admin/portal-order-documents",
                 activityActor: actor,
                 uploadedBy: actor
             });
+            return addWarehouseDraftAttachmentControls(client, scopePortalOrderToFulfillmentLocationIds(updated, fulfillmentLocationIds || []), req.appUser);
         });
+        res.json({ success: true, order });
+    } catch (error) {
+        next(error);
+    }
+});
+
+app.delete("/api/admin/portal-orders/:id/documents/:documentId", async (req, res, next) => {
+    try {
+        const orderId = Number(req.params.id);
+        const documentId = Number(req.params.documentId);
+        if (![req.params.id, req.params.documentId].every((value) => /^[1-9]\d*$/.test(value))
+            || ![orderId, documentId].every(Number.isSafeInteger)) {
+            throw httpError(400, "A valid order and attachment are required.");
+        }
+        const order = await withTransaction((client) => removeWarehouseDraftAttachment(client, orderId, documentId, req.appUser));
+        res.setHeader("Cache-Control", "no-store");
         res.json({ success: true, order });
     } catch (error) {
         next(error);
@@ -9208,6 +9227,7 @@ async function applyPendingAdditiveMigrations(databasePool = pool) {
         ["company_fulfillment_locations", "default_pickable_bin", "text not null default ''"],
         ["portal_orders", "planned_carrier_name", "text not null default ''"],
         ["portal_orders", "planned_service_level", "text not null default ''"],
+        ["portal_orders", "created_by_app_user_id", "bigint"],
         ["portal_inbounds", "receiving_draft", "jsonb"],
         ["portal_inbounds", "delivery_plan", "jsonb"]
     ];
@@ -10370,6 +10390,7 @@ async function initializeDatabase() {
     await pool.query("alter table portal_orders add column if not exists shipped_carrier_name text not null default ''");
     await pool.query("alter table portal_orders add column if not exists shipped_tracking_reference text not null default ''");
     await pool.query("alter table portal_orders add column if not exists shipped_confirmation_note text not null default ''");
+    await pool.query("alter table portal_orders add column if not exists created_by_app_user_id bigint");
     await pool.query("alter table portal_orders add column if not exists outbound_total_pallets integer not null default 0");
     await pool.query("alter table portal_orders add column if not exists outbound_existing_pallets integer not null default 0");
     await pool.query("alter table portal_orders add column if not exists outbound_new_pallets integer not null default 0");
@@ -22049,6 +22070,7 @@ async function savePortalOrderDraftForAccount(
     orderId = null,
     {
         portalAccessId = null,
+        creatorAppUserId = null,
         downloadPathPrefix = "/api/admin/portal-order-documents",
         activityTitlePrefix = "portal",
         activityActor = "",
@@ -22303,8 +22325,8 @@ async function savePortalOrderDraftForAccount(
         );
         savedOrderId = insertResult.rows[0].id;
         await client.query(
-            "update portal_orders set order_code = $2, updated_at = now() where id = $1",
-            [savedOrderId, normalizeText(orderCodeOverride) || makePortalOrderCode(savedOrderId)]
+            "update portal_orders set order_code = $2, created_by_app_user_id = $3, updated_at = now() where id = $1",
+            [savedOrderId, normalizeText(orderCodeOverride) || makePortalOrderCode(savedOrderId), toPositiveInt(creatorAppUserId) || null]
         );
     }
 
@@ -22521,6 +22543,58 @@ async function savePortalOrderDocumentsForAccount(
         ].filter(Boolean).join(" | ")
     );
     return updatedOrder;
+}
+
+const REMOVABLE_DRAFT_ATTACHMENT_CATEGORIES = Object.freeze([
+    PORTAL_ORDER_DOCUMENT_CATEGORIES.GENERAL,
+    PORTAL_ORDER_DOCUMENT_CATEGORIES.SHIPMENT_BOL,
+    PORTAL_ORDER_DOCUMENT_CATEGORIES.SHIPMENT_PACKING_SLIP,
+    PORTAL_ORDER_DOCUMENT_CATEGORIES.SHIPMENT_LOAD_PHOTO
+]);
+
+async function addWarehouseDraftAttachmentControls(client, order, user) {
+    const creatorId = toPositiveInt(user?.id);
+    if (!creatorId || order?.status !== "DRAFT" || order.warehouseAccessScoped || !order.documents?.length) return order;
+    const { rows } = await client.query(
+        `select d.id::text
+         from portal_order_documents d join portal_orders o on o.id=d.order_id
+         where o.id=$1 and o.status='DRAFT' and o.archived_at is null and o.created_by_app_user_id=$2
+           and d.warehouse_shipment_id is null and d.document_category=any($3::text[])`,
+        [order.id, creatorId, REMOVABLE_DRAFT_ATTACHMENT_CATEGORIES]
+    );
+    const allowed = new Set(rows.map(({ id }) => id));
+    return { ...order, documents: order.documents.map((document) => ({ ...document, canRemoveFromDraft: allowed.has(String(document.id)) })) };
+}
+
+async function removeWarehouseDraftAttachment(client, orderId, documentId, user) {
+    const locked = await client.query(
+        "select account_name, status, archived_at, created_by_app_user_id from portal_orders where id=$1 for update",
+        [orderId]
+    );
+    const row = locked.rows[0];
+    if (!row) throw httpError(404, "That sales order could not be found.");
+    const { fulfillmentLocationIds } = await assertAppUserCustomerWarehouseAccess(client, user, { accountName: row.account_name, orderId });
+    await assertCompanyFeatureEnabled(client, row.account_name, COMPANY_FEATURE_KEYS.ORDER_ENTRY);
+    if (!toPositiveInt(user?.id) || String(row.created_by_app_user_id) !== String(user.id)) {
+        throw httpError(403, "Only the sales order creator can remove draft attachments.");
+    }
+    if (row.status !== "DRAFT" || row.archived_at) throw httpError(409, "Attachments can only be removed while the order is a draft.");
+    const fullOrder = await getPortalOrderById(client, orderId, row.account_name);
+    const current = fullOrder && scopePortalOrderToFulfillmentLocationIds(fullOrder, fulfillmentLocationIds || []);
+    if (!current || current.warehouseAccessScoped) throw httpError(403, "Access to the entire draft is required to remove attachments.");
+    const deleted = await client.query(
+        `delete from portal_order_documents
+         where order_id=$1 and id=$2 and warehouse_shipment_id is null and document_category=any($3::text[])
+         returning id`,
+        [orderId, documentId, REMOVABLE_DRAFT_ATTACHMENT_CATEGORIES]
+    );
+    if (!deleted.rowCount) throw httpError(404, "That removable attachment could not be found.");
+    await insertActivity(client, "order", `Removed an attachment from draft sales order ${current.orderCode}`,
+        `${row.account_name} | Attachment ID ${documentId} | App user ID ${user.id}`);
+    return addWarehouseDraftAttachmentControls(client, {
+        ...current,
+        documents: current.documents.filter((document) => String(document.id) !== String(documentId))
+    }, user);
 }
 
 function assertPortalOrderCanReceiveDocuments(status, { allowShippedDocuments = true } = {}) {
@@ -23568,13 +23642,15 @@ async function releasePortalOrder(client, accessRow, orderId, releaseOptions = {
 async function saveWarehousePortalOrderDraft(client, accountName, rawOrder, orderId = null, appUser = null) {
     const actor = appUser?.full_name || appUser?.email || "Warehouse";
     await upsertOwnerMaster(client, accountName);
-    return savePortalOrderDraftForAccount(client, accountName, rawOrder, orderId, {
+    const saved = await savePortalOrderDraftForAccount(client, accountName, rawOrder, orderId, {
         portalAccessId: null,
+        creatorAppUserId: appUser?.id,
         downloadPathPrefix: "/api/admin/portal-order-documents",
         activityTitlePrefix: "warehouse sales",
         activityActor: actor,
         uploadedBy: actor
     });
+    return addWarehouseDraftAttachmentControls(client, saved, appUser);
 }
 
 function assertWarehouseOrderShipToCorrectionAllowed(order) {

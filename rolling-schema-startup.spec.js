@@ -94,7 +94,7 @@ test("rolling startup applies only missing objects and is read-only on repeat", 
     const installed = [
         ...["customer_portal_visible", "portal_inventory_rollup_location_id", "default_receiving_bin", "default_pickable_bin"]
             .map((column_name) => ({ name: "company_fulfillment_locations", column_name })),
-        ...["planned_carrier_name", "planned_service_level"].map((column_name) => ({ name: "portal_orders", column_name })),
+        ...["planned_carrier_name", "planned_service_level", "created_by_app_user_id"].map((column_name) => ({ name: "portal_orders", column_name })),
         ...["item_kit_components", "idx_item_kit_components_parent", "idx_item_kit_components_component"].map((name) => ({ name }))
     ];
     const pool = fakePool([ready, ready, { rows: [...installed, { name: "portal_inbounds", column_name: "id" }] },
@@ -108,6 +108,13 @@ test("rolling startup applies only missing objects and is read-only on repeat", 
     assert.equal(await applyPendingAdditiveMigrations(deliveryPlanOnly), true);
     assert.deepEqual(deliveryPlanOnly.calls.filter(({ sql }) => /alter table/i.test(sql)).map(({ sql }) => sql),
         ["alter table portal_inbounds add column if not exists delivery_plan jsonb"]);
+    const creatorOnly = fakePool([ready, ready, { rows: [
+        ...installed.filter(({ column_name }) => column_name !== "created_by_app_user_id"),
+        ...["receiving_draft", "delivery_plan"].map((column_name) => ({ name: "portal_inbounds", column_name }))
+    ] }, { rows: [] }, currentInboundStatus, trackingReady, trackingReady]);
+    assert.equal(await applyPendingAdditiveMigrations(creatorOnly), true);
+    assert.deepEqual(creatorOnly.calls.filter(({ sql }) => /alter table/i.test(sql)).map(({ sql }) => sql),
+        ["alter table portal_orders add column if not exists created_by_app_user_id bigint"]);
     const current = fakePool([ready, ready, { rows: [...installed, ...["receiving_draft", "delivery_plan"].map((column_name) => ({ name: "portal_inbounds", column_name }))] },
         currentInboundStatus, trackingReady, trackingReady]);
     assert.equal(await applyPendingAdditiveMigrations(current), true);
