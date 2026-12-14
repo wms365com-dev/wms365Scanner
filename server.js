@@ -6075,6 +6075,33 @@ app.post("/api/admin/portal-inbounds", async (req, res, next) => {
     }
 });
 
+app.post("/api/admin/portal-inbounds/quick-dock", requireMobileWorkerAction(), async (req, res, next) => {
+    try {
+        const accountName = normalizeText(req.body?.accountName);
+        if (!accountName) throw httpError(400, "Company is required.");
+        const inbound = await withTransaction(async (client) => {
+            await assertAppUserCompanyAccess(client, req.appUser, accountName);
+            await assertCompanyFeatureEnabled(client, accountName, COMPANY_FEATURE_KEYS.INBOUND_NOTICES);
+            const created = await saveWarehousePortalInbound(client, accountName, req.body, req.appUser, { dockIntake: true });
+            await assertAssignedMobileTaskForWorker(client, req, {
+                sourceType: "PORTAL_INBOUND",
+                sourceId: created.id,
+                taskTypes: taskTypesForPortalInboundStatus("ARRIVED"),
+                permission: RBAC_PERMISSIONS.INBOUND_STATUS_UPDATE
+            });
+            return updateAdminPortalInboundStatus(client, created.id, "ARRIVED", req.appUser, {
+                arrivalNote: req.body?.arrivalNote
+            });
+        });
+        res.status(201).json({ success: true, inbound, arrivalEmailQueued: true });
+        queuePortalInboundArrivalEmail(inbound, {
+            actorLabel: req.appUser?.full_name || req.appUser?.email || "Warehouse"
+        });
+    } catch (error) {
+        next(error);
+    }
+});
+
 app.put("/api/admin/portal-inbounds/:id", async (req, res, next) => {
     try {
         const inboundId = toPositiveInt(req.params.id);
@@ -36306,7 +36333,7 @@ async function savePortalInboundPalletLabels(client, accessRow, inboundId, rawPa
     });
 }
 
-async function saveWarehousePortalInbound(client, accountName, rawInbound, appUser = null) {
+async function saveWarehousePortalInbound(client, accountName, rawInbound, appUser = null, { dockIntake = false } = {}) {
     const actor = appUser?.full_name || appUser?.email || "Warehouse";
     await upsertOwnerMaster(client, accountName);
     const fulfillmentLocation = await resolvePortalFulfillmentLocation(client, accountName, rawInbound, {
@@ -36314,13 +36341,30 @@ async function saveWarehousePortalInbound(client, accountName, rawInbound, appUs
         requiredLabel: "receiving warehouse"
     });
     await assertAppUserFulfillmentLocationAccess(client, appUser, fulfillmentLocation.fulfillmentLocationId);
+    const status = !dockIntake && normalizePortalInboundStatus(rawInbound?.status) === "DRAFT" ? "DRAFT" : "SUBMITTED";
+    let documents = [];
+    if (dockIntake) {
+        documents = sanitizePortalOrderDocumentsInput(Array.isArray(rawInbound?.documents) ? rawInbound.documents : []);
+        if (!documents.length) throw httpError(400, "Take a BOL or freight photo before checking in this inbound.");
+        rawInbound = { ...rawInbound, expectedDate: getTimeZoneDateKey(new Date(), PORTAL_INBOUND_FOLLOWUP_TIME_ZONE) };
+    } else if (status === "SUBMITTED") {
+        const expectedDate = normalizeDateInput(rawInbound?.expectedDate);
+        const calendarDate = new Date(`${expectedDate}T00:00:00.000Z`);
+        if (!Number.isFinite(calendarDate.getTime()) || calendarDate.toISOString().slice(0, 10) !== expectedDate) {
+            throw httpError(400, "Enter a valid expected arrival date before submitting.");
+        }
+        if (expectedDate <= getTimeZoneDateKey(new Date(), PORTAL_INBOUND_FOLLOWUP_TIME_ZONE)) {
+            throw httpError(400, "Choose tomorrow or a future arrival date before submitting.");
+        }
+    }
     return savePortalInboundForAccount(client, accountName, rawInbound, {
         portalAccessId: null,
         activityTitlePrefix: "warehouse purchase order",
         activityActor: actor,
         creatorEmail: appUser?.email || "",
         taskAppUser: appUser,
-        status: normalizePortalInboundStatus(rawInbound?.status) === "DRAFT" ? "DRAFT" : "SUBMITTED"
+        requiredDocuments: documents,
+        status
     });
 }
 

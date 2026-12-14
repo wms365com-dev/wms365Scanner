@@ -9,6 +9,7 @@ function exceedsPortalDocumentLimit(byteCount) {
 function isPortalDocumentJsonRequest(method, pathName) {
     if (method !== "POST" && method !== "PUT") return false;
     const path = String(pathName || "").split("?")[0];
+    if (path === "/api/admin/portal-inbounds/quick-dock") return method === "POST";
     const root = "(?:admin/portal-(?:orders|inbounds)|portal/(?:orders|inbounds))";
     if (new RegExp(`^/api/${root}$`).test(path)) return method === "POST";
     if (new RegExp(`^/api/${root}/\\d+$`).test(path)) return method === "PUT";

@@ -26321,34 +26321,24 @@
                         "Mobile quick inbound created at the dock.",
                         mobileInboundProofSummary({ bolNumber: referenceNumber, palletCount, caseCount })
                     ].filter(Boolean).join(" ");
-                    const response = await requestJson("/api/admin/portal-inbounds", {
+                    const response = await requestJson("/api/admin/portal-inbounds/quick-dock", {
                         method: "POST",
                         body: JSON.stringify({
                             accountName: company,
+                            fulfillmentLocationId: getActiveWarehouseAssignment()?.fulfillmentLocationId || "",
                             referenceNumber,
                             carrierName,
-                            expectedDate: todayInputValue(),
                             contactName: "Dock receiving",
                             contactPhone: "",
                             notes,
+                            documents,
+                            arrivalNote: [
+                                "Mobile dock check-in completed before final receiving count.",
+                                mobileInboundProofSummary({ bolNumber: referenceNumber, palletCount, caseCount })
+                            ].filter(Boolean).join(" "),
                             lines: [{ sku, quantity }]
                         })
                     });
-                    const inboundId = response?.inbound?.id;
-                    let checkInResponse = null;
-                    if (inboundId) {
-                        await uploadMobileInboundDocuments(inboundId, documents);
-                        checkInResponse = await requestJson(`/api/admin/portal-inbounds/${encodeURIComponent(inboundId)}/status`, {
-                            method: "POST",
-                            body: JSON.stringify({
-                                status: "ARRIVED",
-                                arrivalNote: [
-                                    "Mobile dock check-in completed before final receiving count.",
-                                    mobileInboundProofSummary({ bolNumber: referenceNumber, palletCount, caseCount })
-                                ].filter(Boolean).join(" ")
-                            })
-                        });
-                    }
                     ui.mobileQuickInboundReference.value = "";
                     ui.mobileQuickInboundCarrier.value = "";
                     ui.mobileQuickInboundPallets.value = "";
@@ -26360,8 +26350,8 @@
                     if (ui.mobileQuickInboundDocScanMeta) ui.mobileQuickInboundDocScanMeta.textContent = "";
                     ui.mobileQuickInboundForm?.classList.add("hidden");
                     await refreshPortalInboundsList(true);
-                    const emailNote = checkInResponse?.arrivalEmailQueued ? " Customer arrival email is sending." : "";
-                    showMessage(ui.mobileInboundArrivalMessage, `Checked in inbound ${checkInResponse?.inbound?.inboundCode || response?.inbound?.inboundCode || referenceNumber}.${emailNote}`, "success");
+                    const emailNote = response?.arrivalEmailQueued ? " Customer arrival email is sending." : "";
+                    showMessage(ui.mobileInboundArrivalMessage, `Checked in inbound ${response?.inbound?.inboundCode || referenceNumber}.${emailNote}`, "success");
                 });
             } catch (error) {
                 showMessage(ui.mobileInboundArrivalMessage, error.message, "error");
