@@ -38,3 +38,57 @@ test("location mode remains company scoped and searches location only", () => {
     assert.match(source, /const mode = searchMode;[\s\S]*?const matches = getScopedInventory\(ownerFilter\)\.filter\(\(line\) => mode === "sku"[\s\S]*?: line\.location\.includes\(query\)/);
     assert.match(source, /function getScopedInventory\(ownerFilter = ""\) \{\s*return filterInventoryByOwner\(getScopedCompanyValue\(ownerFilter\)\);\s*\}/);
 });
+
+test("inventory suggestions use exact company scope, not the shared catalog or a similar company name", () => {
+    const { runInNewContext } = require("node:vm");
+    const take = (start, end) => {
+        const a = source.indexOf(start);
+        const b = source.indexOf(end, a + start.length);
+        assert.ok(a >= 0 && b > a);
+        return source.slice(a, b);
+    };
+    const make = (accountName, sku, upc = "") => ({ accountName, sku, upc, description: "Six pack" });
+    const shared = '<option value="ALL-AUTHORIZED"></option>';
+    const ui = {
+        skuList: { innerHTML: shared },
+        inventorySearchSkuList: { innerHTML: "" },
+        searchAccount: { value: "TEST OTHER" }
+    };
+    let active = "TEST";
+    const fixture = runInNewContext([
+        take("function getItemSuggestions(", "function looksNumeric("),
+        take("function getInventorySearchSuggestionCompany(", "function getCompanySwitcherOptions("),
+        "({ renderInventorySearchSkuList, getInventorySearchSuggestionCompany, getItemSuggestions })"
+    ].join("\n"), {
+        ui, getActiveCompany: () => active, getScopedCompanyValue: value => value || "",
+        norm: value => String(value || "").trim().toUpperCase(), attr: String, esc: String,
+        state: {
+            masters: { items: [make("TEST", "6-PACK", "123456"), make("TEST OTHER", "FOREIGN-SKU"), make("TEST-FRONT", "SIMILAR-SKU"), make("UNASSIGNED", "FORBIDDEN")] },
+            inventory: [make("TEST", "STOCK-ONLY"), make("TEST OTHER", "FOREIGN-STOCK")],
+            batch: [make("TEST OTHER", "FOREIGN-BATCH")]
+        }
+    });
+    fixture.renderInventorySearchSkuList();
+    assert.match(ui.inventorySearchSkuList.innerHTML, /6-PACK/);
+    assert.match(ui.inventorySearchSkuList.innerHTML, /123456/);
+    assert.match(ui.inventorySearchSkuList.innerHTML, /STOCK-ONLY/);
+    assert.doesNotMatch(ui.inventorySearchSkuList.innerHTML, /FOREIGN|SIMILAR|FORBIDDEN|ALL-AUTHORIZED/);
+    const mobile = fixture.getItemSuggestions("six pack", fixture.getInventorySearchSuggestionCompany());
+    assert.ok(mobile.length > 0 && mobile.every(item => item.accountName === "TEST"));
+    active = "TEST OTHER";
+    fixture.renderInventorySearchSkuList();
+    assert.match(ui.inventorySearchSkuList.innerHTML, /FOREIGN-SKU/);
+    assert.doesNotMatch(ui.inventorySearchSkuList.innerHTML, /6-PACK|STOCK-ONLY|SIMILAR|FORBIDDEN/);
+    active = "NO ITEMS";
+    fixture.renderInventorySearchSkuList();
+    assert.equal(ui.inventorySearchSkuList.innerHTML, "");
+    active = "";
+    ui.searchAccount.value = "";
+    fixture.renderInventorySearchSkuList();
+    assert.equal(ui.inventorySearchSkuList.innerHTML, shared);
+    assert.equal(ui.skuList.innerHTML, shared);
+    assert.match(source, /id="singleSearchInput" list="inventorySearchSkuList"/);
+    assert.match(source, /mode === "sku" \? "inventorySearchSkuList" : "locationList"/);
+    assert.match(source, /getItemSuggestions\(query, getInventorySearchSuggestionCompany\(\)/);
+    assert.match(source, /if \(owner && option\.accountName && norm\(option\.accountName\) !== owner\) return false/);
+});

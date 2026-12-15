@@ -7976,7 +7976,7 @@
                             </div>
                             <label class="field span-2">
                                 <span id="singleSearchLabel">SKU or UPC</span>
-                                <input id="singleSearchInput" list="skuList" type="text" placeholder="Scan SKU or UPC" enterkeyhint="search">
+                                <input id="singleSearchInput" list="inventorySearchSkuList" type="text" placeholder="Scan SKU or UPC" enterkeyhint="search">
                             </label>
                             <div class="button-row span-2">
                                 <button class="btn" type="submit">Run Search</button>
@@ -11459,6 +11459,7 @@
     <datalist id="scanUpcList"></datalist>
     <datalist id="scanSkuList"></datalist>
     <datalist id="skuList"></datalist>
+    <datalist id="inventorySearchSkuList"></datalist>
     <datalist id="adjustLocationList"></datalist>
     <datalist id="transferFromList"></datalist>
     <datalist id="transferToList"></datalist>
@@ -12774,6 +12775,7 @@
             scanUpcList: document.getElementById("scanUpcList"),
             scanSkuList: document.getElementById("scanSkuList"),
             skuList: document.getElementById("skuList"),
+            inventorySearchSkuList: document.getElementById("inventorySearchSkuList"),
             adjustLocationList: document.getElementById("adjustLocationList"),
             transferFromList: document.getElementById("transferFromList"),
             transferToList: document.getElementById("transferToList"),
@@ -15792,6 +15794,10 @@
             updateActiveCompanyUi();
             if (persist) saveState();
             if (rerender) refreshCompanyScopedUi();
+            else if (normalized !== previous) {
+                renderInventorySearchSkuList();
+                if (mobileAutocompleteState.input === ui.singleSearchInput) refreshMobileAutocomplete();
+            }
             portalOrdersAllCompaniesRequested = !normalized;
             refreshPortalOrdersList(true, {
                 allowAllCompanies: portalOrdersAllCompaniesRequested,
@@ -16164,7 +16170,7 @@
             ui.searchByLocationBtn.setAttribute("aria-selected", String(mode === "location"));
             ui.singleSearchLabel.textContent = mode === "sku" ? "SKU or UPC" : "Location";
             ui.singleSearchInput.placeholder = mode === "sku" ? "Scan SKU or UPC" : "Scan or enter location";
-            ui.singleSearchInput.dataset.desktopList = mode === "sku" ? "skuList" : "locationList";
+            ui.singleSearchInput.dataset.desktopList = mode === "sku" ? "inventorySearchSkuList" : "locationList";
             applyManagedInputLists();
             refreshMobileAutocomplete();
         }
@@ -16415,10 +16421,12 @@
             registerMobileAutocomplete(ui.singleSearchInput, {
                 getSuggestions: (query, input) => input.dataset.desktopList === "locationList"
                     ? getLocationSuggestions(query)
-                    : getItemSuggestions(query, ui.searchAccount.value, { preferUpc: looksNumeric(query) }),
+                    : getItemSuggestions(query, getInventorySearchSuggestionCompany(), { preferUpc: looksNumeric(query) }),
                 onSelect: (option, input) => {
                     if (input.dataset.desktopList === "locationList") return true;
-                    if (!norm(ui.searchAccount.value) && option.accountName) {
+                    const owner = getInventorySearchSuggestionCompany();
+                    if (owner && option.accountName && norm(option.accountName) !== owner) return false;
+                    if (!owner && option.accountName) {
                         setActiveCompany(option.accountName, { force: true, rerender: false });
                         ui.searchAccount.value = option.accountName;
                     }
@@ -17077,8 +17085,7 @@
         }
 
         function getItemSuggestions(query, accountName = "", { preferUpc = false } = {}) {
-            const owner = norm(accountName);
-            const items = getMobileItemSuggestionPool().filter((item) => !owner || item.accountName === owner);
+            const items = getMobileItemSuggestionPool(accountName);
             const normalizedQuery = norm(query);
 
             return rankMobileAutocompleteOptions(items.map((item) => {
@@ -17102,12 +17109,13 @@
             }), normalizedQuery);
         }
 
-        function getMobileItemSuggestionPool() {
+        function getMobileItemSuggestionPool(accountName = "") {
+            const owner = norm(accountName);
             const itemMap = new Map();
             const addItem = (item, isMaster = false) => {
                 const accountName = norm(item?.accountName || item?.owner || item?.vendor || item?.customer || "");
                 const sku = norm(item?.sku);
-                if (!accountName || !sku) return;
+                if (!accountName || !sku || (owner && accountName !== owner)) return;
                 const key = `${accountName}::${sku}`;
                 const existing = itemMap.get(key) || {
                     accountName,
@@ -18593,8 +18601,32 @@
                 .sort((a, b) => a.value.localeCompare(b.value) || a.label.localeCompare(b.label))
                 .map((entry) => `<option value="${attr(entry.value)}">${esc(entry.label)}</option>`)
                 .join("");
+            renderInventorySearchSkuList();
             renderActionSkuDatalists();
             refreshMobileAutocomplete();
+        }
+
+        function getInventorySearchSuggestionCompany() {
+            return norm(getActiveCompany() || getScopedCompanyValue(ui.searchAccount?.value));
+        }
+
+        function renderInventorySearchSkuList() {
+            if (!ui.inventorySearchSkuList) return;
+            const owner = getInventorySearchSuggestionCompany();
+            if (!owner) {
+                ui.inventorySearchSkuList.innerHTML = ui.skuList.innerHTML;
+                return;
+            }
+            const options = getMobileItemSuggestionPool(owner).flatMap((item) => {
+                const skuLabel = [item.accountName, item.upc ? `UPC ${item.upc}` : "", item.description].filter(Boolean).join(" | ");
+                const entries = [{ value: item.sku, label: skuLabel }];
+                if (item.upc) entries.push({ value: item.upc, label: [item.accountName, item.sku, item.description].filter(Boolean).join(" | ") });
+                return entries;
+            });
+            ui.inventorySearchSkuList.innerHTML = options
+                .sort((a, b) => a.value.localeCompare(b.value) || a.label.localeCompare(b.label))
+                .map((entry) => `<option value="${attr(entry.value)}">${esc(entry.label)}</option>`)
+                .join("");
         }
 
         function getCompanySwitcherOptions() {
