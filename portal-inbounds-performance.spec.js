@@ -65,6 +65,36 @@ test("inbound list exposes private performance timing and result count without c
     assert.doesNotMatch(source, /accountName.*setHeader|requestedAccount.*setHeader/);
 });
 
+test("selected warehouse list bounds history after scope and retains older checked-in work", async () => {
+    const server = fs.readFileSync(path.join(__dirname, "server.js"), "utf8");
+    const route = server.slice(server.indexOf('app.get("/api/admin/portal-inbounds"'), server.indexOf('app.get("/api/admin/kitting-requests"'));
+    const assertWarehouse = route.indexOf("await assertAppUserFulfillmentLocationAccess(pool, req.appUser, requestedLocationId)");
+    const fetchScoped = route.indexOf('getPortalInboundsForAccount(requestedAccount, pool, "/api/admin/portal-inbound-documents", requestedLocationId)');
+    assert.ok(assertWarehouse > 0 && fetchScoped > assertWarehouse);
+    const start = server.indexOf("async function getPortalInboundsForAccount(");
+    const end = server.indexOf("async function savePortalInboundForAccount(", start);
+    assert.ok(start >= 0 && end > start);
+    const getter = require("node:vm").runInNewContext(server.slice(start, end) + "\ngetPortalInboundsForAccount", {
+        normalizeText: value => value, mapPortalInbounds: () => [], attachPortalInboundPalletLabelContents: () => []
+    });
+    const query = async warehouseId => {
+        const calls = [];
+        const client = { query: async (sql, params) => { calls.push({ sql, params: [...params] }); return { rows: [] }; } };
+        await getter("TEST COMPANY", client, undefined, warehouseId);
+        assert.equal(calls.length, 1);
+        return calls[0];
+    };
+    const scoped = await query(9);
+    assert.deepEqual(scoped.params, ["TEST COMPANY", 9]);
+    assert.match(scoped.sql, /with recent as \([\s\S]*where account_name = \$1 and fulfillment_location_id = \$2\s+order by created_at desc, id desc\s+limit 100/);
+    assert.match(scoped.sql, /older_arrivals as \([\s\S]*i.fulfillment_location_id = \$2 and i.status = 'ARRIVED'[\s\S]*not exists \(select 1 from recent r where r.id = i.id\)[\s\S]*limit 100/);
+    assert.match(scoped.sql, /union all select id from older_arrivals[\s\S]*join selected s on s.id = i.id[\s\S]*order by i.created_at desc, i.id desc/);
+    const portal = await query(undefined);
+    assert.deepEqual(portal.params, ["TEST COMPANY"]);
+    assert.match(portal.sql, /where i.account_name = \$1\s+order by i.created_at desc, i.id desc\s+limit 100/);
+    assert.doesNotMatch(portal.sql, /older_arrivals|\$2/);
+});
+
 test("sandbox verifier exercises the authenticated inbound endpoint and both isolation boundaries", () => {
     const source = fs.readFileSync(
         path.join(__dirname, "scripts", "verify-test-company-authenticated-task-scope.js"),

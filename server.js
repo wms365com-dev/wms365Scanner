@@ -5148,7 +5148,7 @@ app.get("/api/admin/portal-inbounds", async (req, res, next) => {
             await assertAppUserFulfillmentLocationAccess(pool, req.appUser, requestedLocationId);
         }
         const inbounds = requestedAccount
-            ? await getPortalInboundsForAccount(requestedAccount, pool, "/api/admin/portal-inbound-documents")
+            ? await getPortalInboundsForAccount(requestedAccount, pool, "/api/admin/portal-inbound-documents", requestedLocationId)
             : await getAdminPortalInbounds();
         const allowedCompanies = await getAccessibleCompanyNamesForAppUser(pool, req.appUser);
         const allowedLocationIds = await getAccessibleFulfillmentLocationIdsForAppUser(pool, req.appUser);
@@ -35640,10 +35640,29 @@ async function respondToDeliveryAppointment(client, token, input = {}) {
     return { appointment, changed: true };
 }
 
-async function getPortalInboundsForAccount(accountName, client = pool, downloadPathPrefix = "/api/portal/inbound-documents") {
+async function getPortalInboundsForAccount(accountName, client = pool, downloadPathPrefix = "/api/portal/inbound-documents", warehouseId = null) {
     const normalizedAccount = normalizeText(accountName);
+    const scopedWarehouse = Number.isInteger(warehouseId) && warehouseId > 0;
+    // Keep recent history intact and include older checked-in work without an unbounded fetch.
+    const warehouseSelection = scopedWarehouse ? `
+        with recent as (
+            select id from portal_inbounds
+            where account_name = $1 and fulfillment_location_id = $2
+            order by created_at desc, id desc
+            limit 100
+        ), older_arrivals as (
+            select i.id from portal_inbounds i
+            where i.account_name = $1 and i.fulfillment_location_id = $2 and i.status = 'ARRIVED'
+              and not exists (select 1 from recent r where r.id = i.id)
+            order by i.created_at desc, i.id desc
+            limit 100
+        ), selected as (
+            select id from recent union all select id from older_arrivals
+        )
+    ` : "";
     const inboundResult = await client.query(
         `
+            ${warehouseSelection}
             select
                 i.*,
                 fl.code as fulfillment_location_code,
@@ -35652,15 +35671,16 @@ async function getPortalInboundsForAccount(accountName, client = pool, downloadP
                 oa.id as receiving_owner_id,
                 cfl.default_receiving_bin
             from portal_inbounds i
+            ${scopedWarehouse ? "join selected s on s.id = i.id" : ""}
             left join fulfillment_locations fl on fl.id = i.fulfillment_location_id
             left join owner_accounts oa on oa.name = i.account_name
             left join company_fulfillment_locations cfl
               on cfl.account_name = i.account_name and cfl.fulfillment_location_id = i.fulfillment_location_id
             where i.account_name = $1
             order by i.created_at desc, i.id desc
-            limit 100
+            ${scopedWarehouse ? "" : "limit 100"}
         `,
-        [normalizedAccount]
+        scopedWarehouse ? [normalizedAccount, warehouseId] : [normalizedAccount]
     );
     const inboundIds = inboundResult.rows.map((row) => row.id);
     const linesResult = inboundIds.length
