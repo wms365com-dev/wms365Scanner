@@ -22124,6 +22124,7 @@ async function savePortalOrderDraftForAccount(
         activityActor = "",
         uploadedBy = "",
         enforceInventoryAvailability = true,
+        requireKnownDraftSkus = false,
         orderCodeOverride = ""
     } = {}
 ) {
@@ -22144,7 +22145,9 @@ async function savePortalOrderDraftForAccount(
     if (!order.lines.length) {
         throw httpError(400, "Add at least one order line before saving.");
     }
-    if (enforceInventoryAvailability) {
+    if (requireKnownDraftSkus) {
+        await assertWarehouseDraftSkusKnown(client, normalizedAccount, order.lines);
+    } else if (enforceInventoryAvailability) {
         for (const line of order.lines) {
             await assertPortalOrderSkuAllowed(client, normalizedAccount, line.sku, line.quantity);
         }
@@ -23698,7 +23701,8 @@ async function saveWarehousePortalOrderDraft(client, accountName, rawOrder, orde
         downloadPathPrefix: "/api/admin/portal-order-documents",
         activityTitlePrefix: "warehouse sales",
         activityActor: actor,
-        uploadedBy: actor
+        uploadedBy: actor,
+        requireKnownDraftSkus: true
     });
     return addWarehouseDraftAttachmentControls(client, saved, appUser);
 }
@@ -35180,6 +35184,18 @@ async function savePortalShipmentLineConfirmations(client, orderId, shipmentLine
             ]
         );
     }
+}
+
+async function assertWarehouseDraftSkusKnown(client, accountName, lines) {
+    const skus = [...new Set(lines.map((line) => line.sku))];
+    const { rows } = await client.query(`
+        select requested.sku from unnest($2::text[]) as requested(sku)
+        where exists (select 1 from item_catalog c where c.account_name = $1 and c.sku = requested.sku)
+           or exists (select 1 from inventory_lines i where i.account_name = $1 and i.sku = requested.sku)
+    `, [accountName, skus]);
+    const known = new Set(rows.map((row) => row.sku));
+    const missing = skus.find((sku) => !known.has(sku));
+    if (missing) throw httpError(400, `SKU ${missing} does not exist for this company.`);
 }
 
 async function assertPortalOrderSkuAllowed(client, accountName, sku, requestedQuantity = null) {

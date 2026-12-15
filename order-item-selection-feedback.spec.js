@@ -15,7 +15,7 @@ function functionBlock(name, nextName) {
 test("sales order Select items reports unavailable context and focuses a newly added line", () => {
     const block = functionBlock("selectWarehouseSalesOrderItem", "renderWarehouseSalesOrderContext");
     assert.match(block, /Choose an active company before selecting sales order items\./);
-    assert.match(block, /No pickable inventory is available/);
+    assert.doesNotMatch(block, /No pickable inventory is available|getWarehouseSalesOrderSelectableItems\(\)/);
     assert.match(block, /addWarehouseOrderLine\(\)/);
     assert.match(block, /scrollIntoView/);
     assert.match(block, /input\?\.focus\(\)/);
@@ -38,11 +38,11 @@ test("both command-bar Select items controls use the feedback handlers", () => {
     assert.doesNotMatch(ui, /CommandAddLineBtn\?\.addEventListener\("click", \(\) => addWarehouse/);
 });
 
-test("item selection keeps company feature and scoped catalog guards", () => {
+test("item selection keeps company feature guards and purchase orders keep their catalog guard", () => {
     const sales = functionBlock("selectWarehouseSalesOrderItem", "renderWarehouseSalesOrderContext");
     const purchase = functionBlock("selectWarehouseInboundItem", "renderWarehouseInboundContext");
     assert.match(sales, /companyHasFeature\(company, COMPANY_FEATURE_KEYS\.ORDER_ENTRY\)/);
-    assert.match(sales, /getWarehouseSalesOrderSelectableItems\(\)/);
+    assert.doesNotMatch(sales, /getWarehouseSalesOrderSelectableItems\(\)/);
     assert.match(purchase, /companyHasFeature\(company, COMPANY_FEATURE_KEYS\.INBOUND_NOTICES\)/);
     assert.match(purchase, /getWarehouseInboundCatalogItemCount\(company\)/);
 });
