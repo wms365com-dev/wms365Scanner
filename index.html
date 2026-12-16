@@ -10862,6 +10862,20 @@
                             </div>
                         </form>
                         <div class="status" id="companyFeatureMessage"></div>
+                        <form id="companyPortalRestrictionForm" class="form-grid hidden" autocomplete="off" style="margin-top: 1rem;">
+                            <h3 class="span-2">Customer Portal Access <span class="meta" id="companyPortalRestrictionStatus"></span></h3>
+                            <label class="field span-2"><span>Customer-facing message</span>
+                                <textarea id="companyPortalRestrictionMessage" rows="2" maxlength="500" required></textarea>
+                            </label>
+                            <label class="field span-2"><span>Contact email (optional)</span>
+                                <input id="companyPortalRestrictionEmail" type="email" maxlength="254">
+                            </label>
+                            <div class="button-row span-2">
+                                <button class="btn" id="saveCompanyPortalRestrictionBtn" type="submit" value="block">Block Portal Access</button>
+                                <button class="btn ghost hidden" id="restoreCompanyPortalAccessBtn" type="submit" value="restore" formnovalidate>Restore Portal Access</button>
+                            </div>
+                            <div class="status span-2" id="companyPortalRestrictionFeedback" aria-live="polite"></div>
+                        </form>
                         <div class="helper" style="margin-top: 1rem;">
                             <div class="list-head">
                                 <div>
@@ -12671,6 +12685,13 @@
             companyFeatureTitle: document.getElementById("companyFeatureTitle"),
             companyFeatureMeta: document.getElementById("companyFeatureMeta"),
             companyFeatureForm: document.getElementById("companyFeatureForm"),
+            companyPortalRestrictionForm: document.getElementById("companyPortalRestrictionForm"),
+            companyPortalRestrictionStatus: document.getElementById("companyPortalRestrictionStatus"),
+            companyPortalRestrictionMessage: document.getElementById("companyPortalRestrictionMessage"),
+            companyPortalRestrictionEmail: document.getElementById("companyPortalRestrictionEmail"),
+            saveCompanyPortalRestrictionBtn: document.getElementById("saveCompanyPortalRestrictionBtn"),
+            restoreCompanyPortalAccessBtn: document.getElementById("restoreCompanyPortalAccessBtn"),
+            companyPortalRestrictionFeedback: document.getElementById("companyPortalRestrictionFeedback"),
             companyFeatureChecklist: document.getElementById("companyFeatureChecklist"),
             saveCompanyFeaturesBtn: document.getElementById("saveCompanyFeaturesBtn"),
             resetCompanyFeaturesBtn: document.getElementById("resetCompanyFeaturesBtn"),
@@ -13729,6 +13750,7 @@
             ui.mobileDeviceSearch?.addEventListener("input", debounce(renderMobileDevices, 180));
             ui.mobileDeviceList?.addEventListener("change", onMobileDeviceListChange);
             ui.companyFeatureForm?.addEventListener("submit", saveCompanyFeatures);
+            ui.companyPortalRestrictionForm?.addEventListener("submit", saveCompanyPortalRestriction);
             ui.resetCompanyFeaturesBtn?.addEventListener("click", resetCompanyFeatureDraft);
             ui.companyFeatureChecklist?.addEventListener("change", onCompanyFeatureChecklistChange);
             ui.companyFeatureCompanyList?.addEventListener("click", onCompanyFeatureCompanyListClick);
@@ -15311,6 +15333,7 @@
             syncCompanyFeatureDraft(company, { force: companyFeatureDraftCompany !== norm(company) });
             const owner = getCompanyRecord(company);
             const featureFlags = norm(company) ? companyFeatureDraft : { ...DEFAULT_COMPANY_FEATURE_FLAGS };
+            renderCompanyPortalRestriction(owner);
 
             if (!company) {
                 ui.companyFeatureTitle.textContent = "Choose a company";
@@ -15401,6 +15424,63 @@
                 });
             } catch (error) {
                 showMessage(ui.companyFeatureMessage, error.message, "error");
+            }
+        }
+
+        function renderCompanyPortalRestriction(owner) {
+            const form = ui.companyPortalRestrictionForm;
+            if (!form) return;
+            form.classList.toggle("hidden", !owner?.isActive);
+            if (!owner?.isActive) {
+                delete form.dataset.company;
+                return;
+            }
+            const restriction = owner.portalAccessRestriction;
+            const revision = restriction?.revision || "";
+            if (form.dataset.company !== owner.name || form.dataset.revision !== revision) {
+                form.dataset.company = owner.name;
+                form.dataset.revision = revision;
+                ui.companyPortalRestrictionMessage.value = restriction?.message || "Please contact your accounting department to restore access.";
+                ui.companyPortalRestrictionEmail.value = restriction?.contactEmail || "";
+                showMessage(ui.companyPortalRestrictionFeedback, "", "info");
+            }
+            ui.companyPortalRestrictionStatus.textContent = restriction ? "Restricted" : "No portal block";
+            ui.saveCompanyPortalRestrictionBtn.textContent = restriction ? "Save Restriction Message" : "Block Portal Access";
+            ui.restoreCompanyPortalAccessBtn.classList.toggle("hidden", !restriction);
+        }
+
+        async function saveCompanyPortalRestriction(event) {
+            event.preventDefault();
+            const form = event.currentTarget;
+            const owner = getCompanyRecord(getActiveCompany());
+            if (!currentUserIsSuperAdmin() || !owner?.isActive || owner.name !== form.dataset.company) return;
+            const blocked = event.submitter?.value !== "restore";
+            const { name: accountName, portalAccessRestriction: previous } = owner;
+            if (!blocked && !previous) return;
+            if (blocked !== Boolean(previous) && !window.confirm(
+                (blocked ? "Block customer portal access for " : "Restore customer portal access for ") + accountName + "?"
+            )) return;
+            const body = JSON.stringify({
+                accountName, blocked, expectedRevision: form.dataset.revision || "",
+                message: ui.companyPortalRestrictionMessage.value,
+                contactEmail: ui.companyPortalRestrictionEmail.value
+            });
+            const feedback = ui.companyPortalRestrictionFeedback;
+            try {
+                await runActionWithFeedback({
+                    button: event.submitter || ui.saveCompanyPortalRestrictionBtn,
+                    busyLabel: "Saving...", lockKey: "company-portal-restriction"
+                }, async () => {
+                    const result = await requestJson("/api/admin/company-portal-restriction", { method: "PUT", body });
+                    const currentOwner = getCompanyRecord(accountName);
+                    if (currentOwner) currentOwner.portalAccessRestriction = result.restriction;
+                    if (getActiveCompany() === accountName) {
+                        renderCompanyPortalRestriction(currentOwner);
+                        showMessage(feedback, blocked ? "Portal restriction saved." : "Portal restriction removed.", "success");
+                    }
+                });
+            } catch (error) {
+                if (getActiveCompany() === accountName) showMessage(feedback, error.message, "error");
             }
         }
 
@@ -33733,6 +33813,7 @@
                 wmsSubscriptionNote: String(item?.wmsSubscriptionNote || item?.wms_subscription_note || "").trim().replace(/\s+/g, " "),
                 wmsPaywallUpdatedAt: typeof item?.wmsPaywallUpdatedAt === "string" ? item.wmsPaywallUpdatedAt : (typeof item?.wms_paywall_updated_at === "string" ? item.wms_paywall_updated_at : null),
                 wmsPaywallUpdatedBy: String(item?.wmsPaywallUpdatedBy || item?.wms_paywall_updated_by || "").trim(),
+                portalAccessRestriction: item?.portalAccessRestriction || null,
                 createdAt: typeof item?.createdAt === "string" ? item.createdAt : new Date().toISOString(),
                 updatedAt: typeof item?.updatedAt === "string" ? item.updatedAt : new Date().toISOString()
             };

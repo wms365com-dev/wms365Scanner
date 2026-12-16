@@ -404,7 +404,7 @@ const DATABASE_HEALTH_TIMEOUT_MS = Math.max(1000, Number.parseInt(readEnv("DATAB
 const DATABASE_HEALTH_WATCHDOG_INTERVAL_MS = Math.max(10000, Number.parseInt(readEnv("DATABASE_HEALTH_WATCHDOG_INTERVAL_MS", "30000") || "30000", 10) || 30000);
 const DATABASE_HEALTH_WATCHDOG_FAILURE_LIMIT = Math.max(2, Number.parseInt(readEnv("DATABASE_HEALTH_WATCHDOG_FAILURE_LIMIT", "3") || "3", 10) || 3);
 const DATABASE_INITIALIZATION_LOCK_KEY = "wms365:database-initialization:v1";
-const DATABASE_SCHEMA_VERSION = "2026-12-10-warehouse-order-creator-v1";
+const DATABASE_SCHEMA_VERSION = "2026-12-15-company-portal-restriction-v1";
 const PORTAL_INBOUND_STATUS_VALUES = ["DRAFT", "SUBMITTED", "ARRIVED", "RECEIVED",
     "RECEIVED_PENDING_PUTAWAY", "PARTIALLY_PUTAWAY", "PUTAWAY_COMPLETE", "CANCELLED"];
 const PORTAL_INBOUND_STATUS_CHECK = "portal_inbounds_status_check";
@@ -3906,6 +3906,17 @@ app.get("/api/billing-finance/export", async (req, res, next) => {
     }
 });
 
+app.put("/api/admin/company-portal-restriction", requireSuperAdmin(), async (req, res, next) => {
+    try {
+        const accountName = normalizeText(req.body?.accountName);
+        if (!accountName) throw httpError(400, "Company is required.");
+        const restriction = await withTransaction((client) => saveCompanyPortalRestriction(client, accountName, req.body, req.appUser));
+        res.json({ success: true, restriction });
+    } catch (error) {
+        next(error);
+    }
+});
+
 app.post("/api/admin/company-features", async (req, res, next) => {
     try {
         assertSuperAdminAccess(req.appUser);
@@ -6912,10 +6923,12 @@ app.post("/api/portal/login", async (req, res, next) => {
             if (!vendorAccess || !vendorAccess.is_active) {
                 throw httpError(401, "That company portal login is not active.");
             }
-            assertCompanyFeatureEnabledForOwnerRow(vendorAccess, COMPANY_FEATURE_KEYS.CUSTOMER_PORTAL);
             if (!verifyPortalPassword(password, vendorAccess.password_hash)) {
                 throw httpError(401, "The company portal password was not accepted.");
             }
+            const restriction = getCompanyPortalRestrictionStatus(vendorAccess.account_name, vendorAccess.portal_access_restriction);
+            if (restriction) throw createCompanyBillingHoldError(restriction);
+            assertCompanyFeatureEnabledForOwnerRow(vendorAccess, COMPANY_FEATURE_KEYS.CUSTOMER_PORTAL);
 
             const token = await createPortalSession(client, vendorAccess.id);
             await client.query("update portal_vendor_access set last_login_at = now(), updated_at = now() where id = $1", [vendorAccess.id]);
@@ -9694,6 +9707,7 @@ async function initializeDatabase() {
     await pool.query("alter table owner_accounts add column if not exists wms_access_mode text not null default 'AUTO';");
     await pool.query("alter table owner_accounts add column if not exists wms_subscription_status text not null default 'PENDING';");
     await pool.query("alter table owner_accounts add column if not exists wms_subscription_note text not null default '';");
+    await pool.query("alter table owner_accounts add column if not exists portal_access_restriction jsonb");
     await pool.query("alter table owner_accounts add column if not exists wms_paywall_updated_at timestamptz;");
     await pool.query("alter table owner_accounts add column if not exists wms_paywall_updated_by text not null default '';");
     await pool.query("update owner_accounts set wms_access_mode = 'AUTO' where wms_access_mode is null or wms_access_mode = ''");
@@ -15232,6 +15246,10 @@ function portalAccountScopeMiddleware() {
             if (!rule) return next();
             const session = await requirePortalSession(req);
             req.portalSession = session;
+            if (pathOnly !== "/logout") {
+                const restriction = getCompanyPortalRestrictionStatus(session.access.accountName, session.accessRow.portal_access_restriction);
+                if (restriction) throw createCompanyBillingHoldError(restriction);
+            }
             if (pathOnly !== "/me" && pathOnly !== "/logout") {
                 const paywallStatus = await getCompanyPaywallStatus(pool, session.access.accountName);
                 req.portalBillingHold = paywallStatus;
@@ -19581,7 +19599,8 @@ async function getPortalAccessByEmail(client, email) {
                 a.*,
                 o.feature_flags,
                 o.feature_flags_updated_at,
-                o.feature_flags_updated_by
+                o.feature_flags_updated_by,
+                o.portal_access_restriction
             from portal_vendor_access a
             left join owner_accounts o on o.name = a.account_name
             where a.email = $1
@@ -19716,7 +19735,8 @@ async function requirePortalSession(req, client = pool) {
                 a.*,
                 o.feature_flags,
                 o.feature_flags_updated_at,
-                o.feature_flags_updated_by
+                o.feature_flags_updated_by,
+                o.portal_access_restriction
             from portal_sessions s
             join portal_vendor_access a on a.id = s.portal_access_id
             left join owner_accounts o on o.name = a.account_name
@@ -26211,9 +26231,53 @@ async function companyHasGreyWolfFulfillmentAssignment(client, accountName) {
     return result.rows.some(isGreyWolfFulfillmentLocationRow);
 }
 
+async function saveCompanyPortalRestriction(client, accountName, input, actor) {
+    if (typeof input?.blocked !== "boolean" || typeof input?.expectedRevision !== "string") {
+        throw httpError(400, "Supply the portal restriction state and its last saved revision.");
+    }
+    if (input.blocked && (typeof input.message !== "string" || (input.contactEmail != null && typeof input.contactEmail !== "string"))) {
+        throw httpError(400, "Enter a customer-facing message and an optional contact email.");
+    }
+    const message = input.blocked ? normalizeFreeText(input.message) : "";
+    const contactEmail = input.blocked ? normalizeEmail(input.contactEmail) : "";
+    if (input.blocked && (!message || message.length > 500)) {
+        throw httpError(400, "Enter a customer-facing message of 1 to 500 characters.");
+    }
+    if (contactEmail && !isValidEmailAddress(contactEmail)) {
+        throw httpError(400, "Enter a valid contact email or leave it blank.");
+    }
+    const { rows } = await client.query(
+        "select id, portal_access_restriction from owner_accounts where name = $1 and is_active for update",
+        [accountName]
+    );
+    const owner = rows[0];
+    if (!owner) throw httpError(404, "Active company not found.");
+    const previous = owner.portal_access_restriction;
+    if (input.expectedRevision !== (previous?.revision || "")) {
+        throw httpError(409, "Portal access settings changed. Reload the company before saving.");
+    }
+    if ((!previous && !input.blocked) || (previous?.message === message && previous?.contactEmail === contactEmail && input.blocked)) {
+        return previous || null;
+    }
+    const restriction = input.blocked ? { message, contactEmail, revision: crypto.randomUUID() } : null;
+    await client.query("update owner_accounts set portal_access_restriction = $2::jsonb, updated_at = now() where id = $1",
+        [owner.id, restriction ? JSON.stringify(restriction) : null]);
+    const action = input.blocked ? (previous ? "Updated portal access restriction" : "Blocked customer portal access") : "Restored customer portal access";
+    await insertActivity(client, "setup", action + " for " + accountName,
+        "Company ID " + owner.id + " | " + (actor?.email || actor?.full_name || "Super user"));
+    return restriction;
+}
+
+function getCompanyPortalRestrictionStatus(accountName, restriction) {
+    if (!restriction) return null;
+    return { allowed: false, status: "PORTAL_RESTRICTED", accountName, restriction };
+}
+
 async function getCompanyPaywallStatus(client, accountName) {
     const normalizedAccount = normalizeText(accountName);
     const owner = await getOwnerAccountRowByName(client, normalizedAccount);
+    const restriction = getCompanyPortalRestrictionStatus(normalizedAccount, owner?.portal_access_restriction);
+    if (restriction) return restriction;
     const subscriptionRow = await getLatestSiteSubscriptionRowByCompany(client, normalizedAccount);
     const subscription = subscriptionRow ? mapSiteSubscriptionRow(subscriptionRow) : null;
     const ownerAccessMode = normalizeCompanyWmsAccessMode(owner?.wms_access_mode);
@@ -26293,6 +26357,19 @@ function isCompanyPaywallStatusAllowed(status = {}) {
 function buildCompanyBillingHoldPayload(status = {}) {
     const accountName = normalizeText(status.accountName || status.account_name || "");
     const statusKey = normalizeText(status.status || "BLOCKED") || "BLOCKED";
+    if (statusKey === "PORTAL_RESTRICTED") {
+        return {
+            active: true,
+            code: "PORTAL_RESTRICTED",
+            accountName,
+            status: statusKey,
+            title: "Account access is restricted",
+            message: normalizeFreeText(status.restriction?.message) || "Please contact your accounting department to restore access.",
+            contactEmail: isValidEmailAddress(status.restriction?.contactEmail) ? status.restriction.contactEmail : "",
+            actionsDisabled: true,
+            passwordRecoveryDisabled: true
+        };
+    }
     const planKey = normalizeCompanyWmsPricingPlanKey(status.planKey || status.plan_key || "");
     const reason = normalizeFreeText(status.reason || "");
     const paymentIssueStatuses = new Set(["PAST_DUE", "UNPAID", "CANCELED", "BLOCKED"]);
@@ -43675,6 +43752,7 @@ function mapOwnerMasterRow(row) {
         wmsAccessMode: normalizeCompanyWmsAccessMode(row.wms_access_mode),
         wmsSubscriptionStatus: normalizeCompanyWmsSubscriptionStatus(row.wms_subscription_status),
         wmsSubscriptionNote: row.wms_subscription_note || "",
+        portalAccessRestriction: row.portal_access_restriction || null,
         wmsPaywallUpdatedAt: row.wms_paywall_updated_at ? new Date(row.wms_paywall_updated_at).toISOString() : null,
         wmsPaywallUpdatedBy: row.wms_paywall_updated_by || "",
         createdAt: new Date(row.created_at).toISOString(),

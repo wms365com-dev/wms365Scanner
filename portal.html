@@ -3717,6 +3717,7 @@
                 billingEmail: String(payload.billingEmail || payload.supportEmail || "support@wms365.co").trim(),
                 salesEmail: String(payload.salesEmail || payload.supportEmail || "support@wms365.co").trim(),
                 status: cleanText(payload.status),
+                contactEmail: String(payload.contactEmail || "").trim(),
                 actionsDisabled: payload.actionsDisabled !== false,
                 passwordRecoveryDisabled: payload.passwordRecoveryDisabled !== false
             };
@@ -3750,7 +3751,13 @@
                 ui.billingHoldReason.classList.toggle("show", Boolean(hold.reason));
             }
             const subjectAccount = hold.accountName ? ` for ${hold.accountName}` : "";
-            setBillingHoldMailLink(ui.billingHoldBillingLink, hold.billingEmail, `WMS365 billing hold${subjectAccount}`);
+            const restricted = hold.status === "PORTAL_RESTRICTED";
+            ui.billingHoldBillingLink?.classList.toggle("hidden", restricted && !hold.contactEmail);
+            ui.billingHoldSalesLink?.classList.toggle("hidden", restricted);
+            if (ui.billingHoldBillingLink) ui.billingHoldBillingLink.textContent = restricted ? "Email Contact" : "Contact Billing";
+            if (ui.billingHoldLogoutBtn) ui.billingHoldLogoutBtn.textContent = restricted ? "Back to Sign In" : "Log Out";
+            if (restricted) ui.loginPassword.value = "";
+            setBillingHoldMailLink(ui.billingHoldBillingLink, restricted ? hold.contactEmail : hold.billingEmail, `WMS365 account access${subjectAccount}`);
             setBillingHoldMailLink(ui.billingHoldSalesLink, hold.salesEmail, `WMS365 account access${subjectAccount}`);
             closePortalFeedbackModal();
             closeDocumentPreviewModal();
