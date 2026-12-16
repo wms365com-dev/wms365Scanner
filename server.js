@@ -404,7 +404,7 @@ const DATABASE_HEALTH_TIMEOUT_MS = Math.max(1000, Number.parseInt(readEnv("DATAB
 const DATABASE_HEALTH_WATCHDOG_INTERVAL_MS = Math.max(10000, Number.parseInt(readEnv("DATABASE_HEALTH_WATCHDOG_INTERVAL_MS", "30000") || "30000", 10) || 30000);
 const DATABASE_HEALTH_WATCHDOG_FAILURE_LIMIT = Math.max(2, Number.parseInt(readEnv("DATABASE_HEALTH_WATCHDOG_FAILURE_LIMIT", "3") || "3", 10) || 3);
 const DATABASE_INITIALIZATION_LOCK_KEY = "wms365:database-initialization:v1";
-const DATABASE_SCHEMA_VERSION = "2026-12-15-company-portal-restriction-v1";
+const DATABASE_SCHEMA_VERSION = "2026-12-16-company-portal-restriction-v2";
 const PORTAL_INBOUND_STATUS_VALUES = ["DRAFT", "SUBMITTED", "ARRIVED", "RECEIVED",
     "RECEIVED_PENDING_PUTAWAY", "PARTIALLY_PUTAWAY", "PUTAWAY_COMPLETE", "CANCELLED"];
 const PORTAL_INBOUND_STATUS_CHECK = "portal_inbounds_status_check";
@@ -473,6 +473,7 @@ const DATABASE_SCHEMA_REQUIRED_COLUMNS = Object.freeze([
     ["inventory_transactions", "idempotency_key"],
     ["inventory_transactions", "fulfillment_location_id"],
     ["owner_accounts", "feature_flags"],
+    ["owner_accounts", "portal_access_restriction"],
     ["company_fulfillment_locations", "customer_portal_visible"],
     ["company_fulfillment_locations", "portal_inventory_rollup_location_id"],
     ["company_fulfillment_locations", "default_receiving_bin"],
@@ -9164,7 +9165,12 @@ async function databaseSchemaContractIsCurrent(databasePool = pool) {
     if (markerTableResult.rows[0]?.ready === true) {
         try {
             const markerResult = await databasePool.query(
-                "select exists(select 1 from wms365_schema_versions where version = $1) as current",
+                `select exists(select 1 from wms365_schema_versions where version = $1)
+                     and exists(select 1 from pg_attribute
+                         where attrelid = to_regclass('owner_accounts')
+                           and attname = 'portal_access_restriction'
+                           and atttypid = 'jsonb'::regtype and not attisdropped)
+                     as current`,
                 [DATABASE_SCHEMA_VERSION]
             );
             if (markerResult.rows[0]?.current === true) return portalInboundStatusContractIsCurrent(databasePool);
@@ -9276,12 +9282,13 @@ async function applyPendingAdditiveMigrations(databasePool = pool) {
         join pg_class c on c.oid = to_regclass(objects.name)
         left join pg_attribute a on a.attrelid = c.oid and a.attnum > 0 and not a.attisdropped
     `, [
-        ["company_fulfillment_locations", "portal_orders", "portal_inbounds", "item_kit_components",
+        ["owner_accounts", "company_fulfillment_locations", "portal_orders", "portal_inbounds", "item_kit_components",
             "idx_item_kit_components_parent", "idx_item_kit_components_component"]
     ]);
     const existing = new Set(rows.map(({ name }) => name));
     const columns = new Set(rows.map(({ name, column_name }) => `${name}.${column_name}`));
     const additions = [
+        ["owner_accounts", "portal_access_restriction", "jsonb"],
         ["company_fulfillment_locations", "customer_portal_visible", "boolean not null default true"],
         ["company_fulfillment_locations", "portal_inventory_rollup_location_id", "bigint references fulfillment_locations(id) on delete set null"],
         ["company_fulfillment_locations", "default_receiving_bin", "text not null default ''"],

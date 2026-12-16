@@ -45,6 +45,7 @@ test("current schema marker skips the legacy contract without business-table DDL
     assert.match(pool.calls[2].sql, /from pg_constraint/);
     assert.equal(pool.calls.some((call) => /alter table/i.test(call.sql)), false);
     assert.deepEqual(pool.calls[1].params, [DATABASE_SCHEMA_VERSION]);
+    assert.match(pool.calls[1].sql, /attname = 'portal_access_restriction'/);
 });
 
 test("legacy current schema is detected read-only before the marker is created", async () => {
@@ -92,6 +93,7 @@ test("rolling startup applies only missing objects and is read-only on repeat", 
     const ready = { rows: [{ ready: true }] };
     const trackingReady = { rows: [{ tables_ready: true, columns_ready: true }] };
     const installed = [
+        { name: "owner_accounts", column_name: "portal_access_restriction" },
         ...["customer_portal_visible", "portal_inventory_rollup_location_id", "default_receiving_bin", "default_pickable_bin"]
             .map((column_name) => ({ name: "company_fulfillment_locations", column_name })),
         ...["planned_carrier_name", "planned_service_level", "created_by_app_user_id"].map((column_name) => ({ name: "portal_orders", column_name })),
@@ -115,6 +117,14 @@ test("rolling startup applies only missing objects and is read-only on repeat", 
     assert.equal(await applyPendingAdditiveMigrations(creatorOnly), true);
     assert.deepEqual(creatorOnly.calls.filter(({ sql }) => /alter table/i.test(sql)).map(({ sql }) => sql),
         ["alter table portal_orders add column if not exists created_by_app_user_id bigint"]);
+    const noPortalHoldColumn = fakePool([ready, ready, { rows: [
+        ...installed.filter(({ name }) => name !== "owner_accounts"),
+        { name: "owner_accounts", column_name: "id" },
+        ...["receiving_draft", "delivery_plan"].map((column_name) => ({ name: "portal_inbounds", column_name }))
+    ] }, { rows: [] }, currentInboundStatus, trackingReady, trackingReady]);
+    assert.equal(await applyPendingAdditiveMigrations(noPortalHoldColumn), true);
+    assert.deepEqual(noPortalHoldColumn.calls.filter(({ sql }) => /alter table/i.test(sql)).map(({ sql }) => sql),
+        ["alter table owner_accounts add column if not exists portal_access_restriction jsonb"]);
     const current = fakePool([ready, ready, { rows: [...installed, ...["receiving_draft", "delivery_plan"].map((column_name) => ({ name: "portal_inbounds", column_name }))] },
         currentInboundStatus, trackingReady, trackingReady]);
     assert.equal(await applyPendingAdditiveMigrations(current), true);
