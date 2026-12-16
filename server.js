@@ -6879,8 +6879,16 @@ app.post("/api/portal/login", async (req, res, next) => {
                 throw httpError(401, "The company portal password was not accepted.");
             }
 
-            const token = await createPortalSession(client, vendorAccess.id);
-            await client.query("update portal_vendor_access set last_login_at = now(), updated_at = now() where id = $1", [vendorAccess.id]);
+            const signedIn = await client.query(
+                `update portal_vendor_access
+                 set last_login_at = now(), updated_at = now()
+                 where id = $1 and email = $2 and password_hash = $3 and is_active`,
+                [vendorAccess.id, email, vendorAccess.password_hash]
+            );
+            if (signedIn.rowCount !== 1) {
+                throw httpError(401, "That company portal login changed. Please sign in again.");
+            }
+            const token = await createPortalSession(client, vendorAccess.id, getPortalSessionToken(req));
             const paywallStatus = await getCompanyPaywallStatus(client, vendorAccess.account_name);
             return {
                 token,
@@ -19600,13 +19608,13 @@ async function savePortalAccess(client, { accessId, accountName, email, password
         : null;
 
     if (existing) {
-        const passwordHash = passwordText ? hashPortalPassword(passwordText) : existing.password_hash;
+        const passwordHash = passwordText ? hashPortalPassword(passwordText) : null;
         const result = await client.query(
             `
                 update portal_vendor_access
                 set
                     email = $3,
-                    password_hash = $4,
+                    password_hash = coalesce($4, password_hash),
                     is_active = $5,
                     portal_permissions = coalesce($6::jsonb, portal_permissions),
                     updated_at = now()
@@ -19624,6 +19632,9 @@ async function savePortalAccess(client, { accessId, accountName, email, password
         );
         const row = result.rows[0];
         if (!row) throw httpError(409, "The portal user changed. Reload the company and try again.");
+        if (passwordText || row.is_active === false || normalizeEmail(existing.email) !== normalizedEmail) {
+            await client.query("delete from portal_sessions where portal_access_id = $1", [row.id]);
+        }
         row.wasCreated = false;
         return row;
     }
@@ -19652,11 +19663,16 @@ function getPortalSessionToken(req) {
     return cookies[PORTAL_SESSION_COOKIE] || "";
 }
 
-async function createPortalSession(client, accessId) {
+async function createPortalSession(client, accessId, previousToken = "") {
     const token = crypto.randomBytes(32).toString("hex");
     const tokenHash = hashPortalSessionToken(token);
     const expiresAt = new Date(Date.now() + (PORTAL_SESSION_MAX_AGE * 1000)).toISOString();
-    await client.query("delete from portal_sessions where portal_access_id = $1 or expires_at <= now()", [accessId]);
+    // Replace only this browser's token; other devices can finish their work.
+    await client.query(
+        `delete from portal_sessions
+         where portal_access_id = $1 and (expires_at <= now() or token_hash = $2)`,
+        [accessId, previousToken ? hashPortalSessionToken(previousToken) : ""]
+    );
     await client.query(
         `
             insert into portal_sessions (portal_access_id, token_hash, expires_at)
