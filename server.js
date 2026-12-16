@@ -23149,11 +23149,30 @@ async function allocatePortalOrderInventory(client, order, { allowSplitFulfillme
                     or upper(i.location) like upper(allocation_fl.code) || '-%'
                   )
             )`
-            : "";
+            : fulfillmentLocationId
+                ? `and (
+                        bl.fulfillment_location_id = $${inventoryParams.length + 1}::bigint
+                        or (
+                            bl.fulfillment_location_id is null
+                            and not exists (
+                                select 1
+                                from fulfillment_locations other_fl
+                                where other_fl.id <> $${inventoryParams.length + 1}::bigint
+                                  and other_fl.is_active = true
+                                  and (
+                                    upper(i.location) = upper(other_fl.code)
+                                    or upper(i.location) like upper(other_fl.code) || '-%'
+                                  )
+                            )
+                        )
+                    )`
+                : "";
     if (portalInventoryPoolEnabled && !allowSplitFulfillment) {
         inventoryParams.push(portalInventoryPoolSourceIds);
     } else if (warehouseLocationPrefix && !allowSplitFulfillment) {
         inventoryParams.push(warehouseLocationCode, `${warehouseLocationPrefix}%`);
+    } else if (!allowSplitFulfillment && fulfillmentLocationId) {
+        inventoryParams.push(fulfillmentLocationId);
     }
     const inventoryResult = skus.length
         ? await client.query(
