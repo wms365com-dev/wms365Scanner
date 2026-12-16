@@ -1926,6 +1926,7 @@
                 <div class="billing-hold-actions">
                     <a class="auth-link" id="billingHoldBillingLink" href="mailto:support@wms365.co">Contact Billing</a>
                     <a class="auth-link" id="billingHoldSalesLink" href="mailto:support@wms365.co">Contact Sales</a>
+                    <a class="auth-link hidden" id="billingHoldContactLink" style="max-width: 100%; overflow-wrap: anywhere;"></a>
                     <button class="auth-link" id="billingHoldLogoutBtn" type="button">Log Out</button>
                 </div>
                 <p class="small">Password recovery and customer portal actions are disabled while this hold is active.</p>
@@ -2911,6 +2912,7 @@
             billingHoldReason: document.getElementById("billingHoldReason"),
             billingHoldBillingLink: document.getElementById("billingHoldBillingLink"),
             billingHoldSalesLink: document.getElementById("billingHoldSalesLink"),
+            billingHoldContactLink: document.getElementById("billingHoldContactLink"),
             billingHoldLogoutBtn: document.getElementById("billingHoldLogoutBtn"),
             portalView: document.getElementById("portalView"),
             portalWorkspace: document.getElementById("portalWorkspace"),
@@ -3752,12 +3754,19 @@
             }
             const subjectAccount = hold.accountName ? ` for ${hold.accountName}` : "";
             const restricted = hold.status === "PORTAL_RESTRICTED";
-            ui.billingHoldBillingLink?.classList.toggle("hidden", restricted && !hold.contactEmail);
+            ui.billingHoldBillingLink?.classList.toggle("hidden", restricted);
             ui.billingHoldSalesLink?.classList.toggle("hidden", restricted);
-            if (ui.billingHoldBillingLink) ui.billingHoldBillingLink.textContent = restricted ? "Email Contact" : "Contact Billing";
+            const contact = ui.billingHoldContactLink;
+            const showContact = restricted && Boolean(hold.contactEmail);
+            if (contact) {
+                contact.classList.toggle("hidden", !showContact);
+                contact.textContent = showContact ? hold.contactEmail : "";
+                if (showContact) setBillingHoldMailLink(contact, hold.contactEmail, `WMS365 account access${subjectAccount}`);
+                else contact.removeAttribute("href");
+            }
             if (ui.billingHoldLogoutBtn) ui.billingHoldLogoutBtn.textContent = restricted ? "Back to Sign In" : "Log Out";
             if (restricted) ui.loginPassword.value = "";
-            setBillingHoldMailLink(ui.billingHoldBillingLink, restricted ? hold.contactEmail : hold.billingEmail, `WMS365 account access${subjectAccount}`);
+            setBillingHoldMailLink(ui.billingHoldBillingLink, hold.billingEmail, `WMS365 billing hold${subjectAccount}`);
             setBillingHoldMailLink(ui.billingHoldSalesLink, hold.salesEmail, `WMS365 account access${subjectAccount}`);
             closePortalFeedbackModal();
             closeDocumentPreviewModal();

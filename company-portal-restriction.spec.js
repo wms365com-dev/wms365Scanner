@@ -82,6 +82,10 @@ test("the admin control and portal checks cover sign-in, active sessions and rec
     assert.match(server, /getCompanyPortalRestrictionStatus\(normalizedAccount, owner\?\.portal_access_restriction\)/);
     assert.match(portal, /billingHoldMessage\.textContent = hold\.message/);
     assert.match(portal, /billingHoldSalesLink\?\.classList\.toggle\("hidden", restricted\)/);
+    assert.match(portal, /billingHoldBillingLink\?\.classList\.toggle\("hidden", restricted\)/);
+    assert.match(portal, /showContact = restricted && Boolean\(hold\.contactEmail\)/);
+    assert.match(portal, /contact\.textContent = showContact \? hold\.contactEmail : ""/);
+    assert.match(portal, /else contact\.removeAttribute\("href"\)/);
     assert.match(desktop, /expectedRevision: form\.dataset\.revision/);
     assert.match(desktop, /id="restoreCompanyPortalAccessBtn"/);
 });
