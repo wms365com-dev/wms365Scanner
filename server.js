@@ -4493,6 +4493,12 @@ app.post("/api/convert-item", requireInventoryAdjustPermission(), async (req, re
 
         const conversion = await withTransaction(async (client) => {
             await assertAppUserCompanyAccess(client, req.appUser, accountName);
+            if (!isSuperAdminUser(req.appUser)) {
+                await assertAppUserInventoryLocationAccess(client, req.appUser, accountName, fromLocation);
+                if (toLocation !== fromLocation) {
+                    await assertAppUserInventoryLocationAccess(client, req.appUser, accountName, toLocation);
+                }
+            }
             const sourceLine = await findInventoryLine(client, accountName, fromLocation, fromSkuOrUpc, { lock: true });
             if (!sourceLine) {
                 throw httpError(404, "No exact source inventory line matched that company, location, and SKU/UPC.");

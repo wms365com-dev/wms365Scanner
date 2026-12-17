@@ -9370,11 +9370,19 @@
                         </label>
                         <label class="field">
                             <span>From Location</span>
-                            <input id="convertFrom" list="convertFromList" type="text" placeholder="Choose company first">
+                            <div class="action-scan-row">
+                                <input id="convertFrom" list="convertFromList" type="text" placeholder="Choose company first">
+                                <button class="btn ghost" type="button" data-move-bin-picker="convertFrom" aria-haspopup="dialog" aria-controls="mobileAutocomplete" aria-label="Choose conversion source location" title="Choose conversion source location" disabled>&#9662;</button>
+                                <button class="btn ghost" type="button" data-action-scan-target="convertFrom">Scan</button>
+                            </div>
                         </label>
                         <label class="field">
                             <span>To Location</span>
-                            <input id="convertTo" list="convertToList" type="text" placeholder="Defaults to the same location">
+                            <div class="action-scan-row">
+                                <input id="convertTo" list="convertToList" type="text" placeholder="Defaults to the source location">
+                                <button class="btn ghost" type="button" data-move-bin-picker="convertTo" aria-haspopup="dialog" aria-controls="mobileAutocomplete" aria-label="Choose conversion destination location" title="Choose conversion destination location" disabled>&#9662;</button>
+                                <button class="btn ghost" type="button" data-action-scan-target="convertTo">Scan</button>
+                            </div>
                         </label>
                         <label class="field span-2">
                             <span>Source SKU or UPC</span>
@@ -16349,16 +16357,17 @@
                 }
             });
             registerMobileAutocomplete(ui.convertFrom, {
+                desktopMovePicker: true,
+                allowCustom: false,
                 getSuggestions: (query) => getOwnerScopedLocationSuggestions(query, getScopedCompanyValue(ui.convertAccount.value), { mode: "source" }),
                 onSelect: () => {
-                    if (!norm(ui.convertTo.value) && norm(ui.convertFrom.value)) {
-                        ui.convertTo.value = norm(ui.convertFrom.value);
-                    }
                     syncActionItemSelectors();
                     return true;
                 }
             });
             registerMobileAutocomplete(ui.convertTo, {
+                desktopMovePicker: true,
+                allowCustom: false,
                 getSuggestions: (query) => getOwnerScopedLocationSuggestions(query, getScopedCompanyValue(ui.convertAccount.value), { mode: "destination" }),
                 onSelect: () => {
                     syncActionItemSelectors();
@@ -18835,6 +18844,12 @@
             const putAwayAccountName = getScopedCompanyValue(ui.putAwayAccount?.value || "");
             const convertAccountName = getScopedCompanyValue(ui.convertAccount?.value || "");
             const moveAccountName = getScopedCompanyValue(ui.moveAccount?.value || "");
+            for (const input of [ui.convertFrom, ui.convertTo]) {
+                if (input && input.dataset.conversionCompany !== convertAccountName) {
+                    if (input.dataset.conversionCompany !== undefined) input.value = "";
+                    input.dataset.conversionCompany = convertAccountName;
+                }
+            }
             const adjustLocations = getOwnerScopedLocationOptions(adjustAccountName, { mode: "source" });
             const transferFromLocations = getOwnerScopedLocationOptions(transferAccountName, { mode: "source" });
             const transferToLocations = getOwnerScopedLocationOptions(transferAccountName, {
@@ -18859,9 +18874,6 @@
             const transferItems = getLocationInventoryItems(transferAccountName, ui.transferFrom?.value || "");
             const investigationItems = getLocationInventoryItems(investigationAccountName, ui.investigationFrom?.value || "");
             const putAwayItems = getLocationInventoryItems(putAwayAccountName, ui.putAwayFrom?.value || "");
-            if (ui.convertTo && !norm(ui.convertTo.value) && norm(ui.convertFrom?.value || "")) {
-                ui.convertTo.value = norm(ui.convertFrom.value);
-            }
             const convertSourceItems = getConvertibleSourceItems(convertAccountName, ui.convertFrom?.value || "");
             const convertTargetItems = getConvertibleTargetItems(convertAccountName, ui.convertSourceSku?.value || "");
 
@@ -18885,6 +18897,7 @@
             const hasLocation = (locations, input) => locations.some((entry) => entry.value === norm(input?.value));
             const syncLocationField = (input, locations, waitingText, readyText) => {
                 if (!input) return;
+                const conversionBin = input === ui.convertFrom || input === ui.convertTo;
                 const currentValue = norm(input.value);
                 const movePicker = input.parentElement?.querySelector("[data-move-bin-picker]");
                 let scopeReady = false;
@@ -18894,18 +18907,22 @@
                 else if (input === ui.investigationFrom) scopeReady = !!investigationAccountName;
                 else if (input === ui.putAwayFrom) scopeReady = !!putAwayAccountName;
                 else if (input === ui.putAwayTo) scopeReady = !!putAwayAccountName && !!norm(ui.putAwayFrom?.value);
-                else if (input === ui.convertFrom || input === ui.convertTo) scopeReady = !!convertAccountName;
+                else if (conversionBin) scopeReady = !!convertAccountName;
                 else if (input === ui.moveFrom) scopeReady = !!moveAccountName;
                 else scopeReady = !!moveAccountName && hasLocation(moveFromLocations, ui.moveFrom);
 
                 input.disabled = !scopeReady;
                 if (movePicker) movePicker.disabled = !scopeReady || !locations.length;
+                if (conversionBin) {
+                    const scan = input.parentElement?.querySelector("[data-action-scan-target]");
+                    if (scan) scan.disabled = !scopeReady;
+                }
                 input.placeholder = scopeReady
                     ? (locations.length ? readyText : "No valid locations available")
                     : waitingText;
 
                 const typingMoveBin = movePicker && scopeReady && document.activeElement === input;
-                if (currentValue && !hasLocation(locations, input) && !typingMoveBin) {
+                if (currentValue && !hasLocation(locations, input) && !typingMoveBin && !(conversionBin && scopeReady)) {
                     input.value = "";
                 }
             };
@@ -18939,7 +18956,7 @@
             syncLocationField(ui.putAwayFrom, putAwayFromLocations, "Choose company first", "Type or scan receiving location");
             syncLocationField(ui.putAwayTo, putAwayToLocations, "Choose company and source location first", "Type or scan destination BIN");
             syncLocationField(ui.convertFrom, convertFromLocations, "Choose company first", "Select the source location");
-            syncLocationField(ui.convertTo, convertToLocations, "Choose company first", "Select the destination location");
+            syncLocationField(ui.convertTo, convertToLocations, "Choose company first", "Defaults to the source location");
             syncLocationField(ui.moveFrom, moveFromLocations, "Choose company first", "Type or scan source BIN");
             syncLocationField(ui.moveTo, moveToLocations, "Choose company and source location first", "Type or scan destination BIN");
             syncField(ui.adjustSku, adjustItems, "Choose company and location first", "Select a SKU from this location");
@@ -19284,7 +19301,12 @@
 
             if (!owner) throw new Error("Choose a company first.");
             if (!sourceLocation) throw new Error("Choose the source location first.");
-            if (!destinationLocation) throw new Error("Choose the destination location first.");
+            if (!getOwnerScopedLocationOptions(owner, { mode: "source" }).some((entry) => entry.value === sourceLocation)) {
+                throw new Error("Choose a source location that holds stock for this company.");
+            }
+            if (norm(toLocation) && !getOwnerScopedLocationOptions(owner, { mode: "destination" }).some((entry) => entry.value === destinationLocation)) {
+                throw new Error("Choose an available destination location for this company or leave it blank.");
+            }
             if (!sourceCode) throw new Error("Choose the source SKU or UPC first.");
             if (!quantity) throw new Error("Enter the source quantity to convert.");
             if (!targetCode) throw new Error("Choose the target SKU or UPC first.");
@@ -31738,6 +31760,8 @@
                 putAwayFrom: "putAwayTo",
                 putAwayTo: "putAwaySku",
                 putAwaySku: "putAwayQty",
+                convertFrom: "convertTo",
+                convertTo: "convertSourceSku",
                 moveFrom: "moveTo"
             }[targetId] || "";
         }
@@ -32074,7 +32098,7 @@
             event.preventDefault();
             const accountName = getScopedCompanyValue(ui.convertAccount.value);
             const fromLocation = norm(ui.convertFrom.value);
-            const toLocation = norm(ui.convertTo.value || ui.convertFrom.value);
+            const toLocation = norm(ui.convertTo.value);
             const sourceSkuOrUpc = norm(ui.convertSourceSku.value);
             const targetSkuOrUpc = norm(ui.convertTargetSku.value);
             const sourceQuantity = toPositiveInt(ui.convertSourceQty.value);
@@ -32101,14 +32125,13 @@
                     body: JSON.stringify({
                         accountName,
                         fromLocation,
-                        toLocation,
+                        toLocation: plan.toLocation,
                         fromSkuOrUpc: sourceSkuOrUpc,
                         toSkuOrUpc: targetSkuOrUpc,
                         sourceQuantity
                     })
                 });
                 await syncServerState(true);
-                ui.convertTo.value = toLocation;
                 ui.convertSourceSku.value = "";
                 ui.convertSourceQty.value = "";
                 ui.convertTargetSku.value = "";
