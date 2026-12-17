@@ -2527,6 +2527,11 @@ app.get("/api/admin/shipment-data-quality/findings", async (req, res, next) => {
         const limit = Math.min(Math.max(Number(req.query?.limit) || 500, 1), 5000);
         const params = [];
         const clauses = [];
+        const accountName = normalizeText(req.query?.accountName || "");
+        if (accountName) {
+            params.push(accountName);
+            clauses.push(`f.account_name=$${params.length}`);
+        }
         if (status !== "ALL") {
             params.push(status);
             clauses.push(`f.status=$${params.length}`);
@@ -45985,6 +45990,15 @@ async function insertBillingFinanceAudit(client, entityType, entityId, action, a
 
 async function getBillingFinanceState(client = pool, appUser = null, query = {}) {
     const allowedCompanies = await getBillingFinanceAllowedCompanies(client, appUser);
+    const accountName = normalizeText(query.accountName || "");
+    if (accountName && allowedCompanies && !allowedCompanies.includes(accountName)) {
+        throw httpError(403, "You do not have Billing & Finance access to this company.");
+    }
+    const companies = accountName ? [accountName] : allowedCompanies;
+    // Apply customer scope before row limits; shared accounting catalogs remain global.
+    const companyRows = (select, customer, order) => Array.isArray(companies)
+        ? client.query(`${select} where upper(btrim(${customer})) = any($1::text[]) ${order}`, [companies])
+        : client.query(`${select} ${order}`);
     const [
         profileResult,
         rateCardResult,
@@ -46009,15 +46023,15 @@ async function getBillingFinanceState(client = pool, appUser = null, query = {})
         taxCodeResult,
         auditResult
     ] = await Promise.all([
-        client.query("select * from customer_billing_profiles order by customer_name asc"),
+        companyRows("select * from customer_billing_profiles", "account_name", "order by customer_name asc"),
         client.query("select * from rate_cards order by is_active desc, name asc"),
         client.query("select * from rate_card_lines order by rate_card_id asc, charge_type asc"),
         client.query("select * from rate_card_history order by changed_at desc limit 200"),
-        client.query("select * from billing_events order by coalesce(activity_date, service_date) desc, id desc limit 1000"),
-        client.query("select * from invoices order by invoice_date desc, id desc limit 500"),
-        client.query("select * from invoice_lines order by invoice_id asc, line_number asc, id asc"),
-        client.query("select * from payments order by payment_date desc, id desc limit 500"),
-        client.query("select * from payment_allocations order by payment_id asc, id asc"),
+        companyRows("select * from billing_events", "coalesce(nullif(btrim(customer_id), ''), account_name)", "order by coalesce(activity_date, service_date) desc, id desc limit 1000"),
+        companyRows("select * from invoices", "customer_id", "order by invoice_date desc, id desc limit 500"),
+        companyRows("select l.* from invoice_lines l join invoices i on i.id = l.invoice_id", "i.customer_id", "order by l.invoice_id asc, l.line_number asc, l.id asc"),
+        companyRows("select * from payments", "customer_id", "order by payment_date desc, id desc limit 500"),
+        companyRows("select a.* from payment_allocations a join payments p on p.id = a.payment_id", "p.customer_id", "order by a.payment_id asc, a.id asc"),
         client.query(`
             select v.*,
                 coalesce((select sum(amount - paid_amount) from vendor_bills b where b.vendor_id = v.id and b.status <> 'paid'), 0) as outstanding_balance
@@ -46026,7 +46040,7 @@ async function getBillingFinanceState(client = pool, appUser = null, query = {})
         `),
         client.query("select * from vendor_bills order by due_date asc nulls last, id desc limit 500"),
         client.query("select * from vendor_payments order by payment_date desc, id desc limit 500"),
-        client.query("select * from expenses order by expense_date desc, id desc limit 500"),
+        companyRows("select * from expenses", "customer_reference", "order by expense_date desc, id desc limit 500"),
         client.query("select * from expense_categories order by name asc"),
         client.query("select * from bank_accounts order by account_name asc"),
         client.query("select * from bank_transactions order by transaction_date desc, id desc limit 500"),
@@ -46038,9 +46052,9 @@ async function getBillingFinanceState(client = pool, appUser = null, query = {})
         client.query("select * from audit_logs where module = 'billing_finance' order by created_at desc limit 200")
     ]);
 
-    const profiles = filterBillingFinanceRows(profileResult.rows, allowedCompanies, (row) => row.account_name).map(mapCustomerBillingProfileRow);
-    const events = filterBillingFinanceRows(eventResult.rows, allowedCompanies, (row) => row.customer_id || row.account_name).map(mapBillingFinanceEventRow);
-    const invoices = filterBillingFinanceRows(invoiceResult.rows, allowedCompanies, (row) => row.customer_id);
+    const profiles = filterBillingFinanceRows(profileResult.rows, companies, (row) => row.account_name).map(mapCustomerBillingProfileRow);
+    const events = filterBillingFinanceRows(eventResult.rows, companies, (row) => normalizeText(row.customer_id) || row.account_name).map(mapBillingFinanceEventRow);
+    const invoices = filterBillingFinanceRows(invoiceResult.rows, companies, (row) => row.customer_id);
     const invoiceIds = new Set(invoices.map((row) => String(row.id)));
     const linesByInvoiceId = new Map();
     invoiceLineResult.rows.forEach((line) => {
@@ -46050,7 +46064,7 @@ async function getBillingFinanceState(client = pool, appUser = null, query = {})
         linesByInvoiceId.get(key).push(mapInvoiceLineRow(line));
     });
     const mappedInvoices = invoices.map((row) => mapInvoiceRow(row, linesByInvoiceId.get(String(row.id)) || []));
-    const payments = filterBillingFinanceRows(paymentResult.rows, allowedCompanies, (row) => row.customer_id);
+    const payments = filterBillingFinanceRows(paymentResult.rows, companies, (row) => row.customer_id);
     const paymentIds = new Set(payments.map((row) => String(row.id)));
     const allocationsByPaymentId = new Map();
     allocationResult.rows.forEach((allocation) => {
@@ -46065,10 +46079,7 @@ async function getBillingFinanceState(client = pool, appUser = null, query = {})
         });
     });
     const mappedPayments = payments.map((row) => mapPaymentRow(row, allocationsByPaymentId.get(String(row.id)) || []));
-    const expenses = (Array.isArray(allowedCompanies)
-        ? expenseResult.rows.filter((row) => row.customer_reference && allowedCompanies.includes(normalizeText(row.customer_reference)))
-        : expenseResult.rows
-    ).map(mapExpenseRow);
+    const expenses = filterBillingFinanceRows(expenseResult.rows, companies, (row) => row.customer_reference).map(mapExpenseRow);
     const rateLinesByCardId = new Map();
     rateLineResult.rows.forEach((line) => {
         const key = String(line.rate_card_id);
@@ -46089,7 +46100,7 @@ async function getBillingFinanceState(client = pool, appUser = null, query = {})
             invoices: mappedInvoices,
             payments: mappedPayments,
             expenses,
-            vendorBills: vendorBillResult.rows
+            vendorBills: accountName ? [] : vendorBillResult.rows
         }),
         profiles,
         rateCards: rateCardResult.rows.map((row) => mapRateCardRow(row, rateLinesByCardId.get(String(row.id)) || [])),
@@ -46169,6 +46180,7 @@ async function getBillingFinanceState(client = pool, appUser = null, query = {})
         },
         meta: {
             serverSyncedAt: new Date().toISOString(),
+            accountName,
             allowedCompanies
         }
     };
@@ -46246,8 +46258,11 @@ function buildBillingFinanceDashboard({ profiles = [], events = [], invoices = [
 }
 
 async function buildBillingFinanceReport(client, reportKey, query, appUser) {
-    const state = await getBillingFinanceState(client, appUser, query);
     const key = normalizeText(reportKey).replace(/[-\s]+/g, "_");
+    const state = await getBillingFinanceState(client, appUser, query);
+    if (state.meta.accountName && ["BALANCE_SHEET", "TRIAL_BALANCE", "GENERAL_LEDGER", "AP_AGING"].includes(key)) {
+        throw httpError(400, "Choose All companies to run this organization-wide report.");
+    }
     const from = normalizeDateOnly(query?.from || query?.dateFrom) || "0001-01-01";
     const to = normalizeDateOnly(query?.to || query?.dateTo) || "9999-12-31";
     const invoices = state.invoices.filter((invoice) => invoice.invoiceDate >= from && invoice.invoiceDate <= to);
@@ -46292,21 +46307,25 @@ async function buildBillingFinanceReport(client, reportKey, query, appUser) {
 }
 
 async function buildBillingFinanceExport(client, query, appUser) {
-    const state = await getBillingFinanceState(client, appUser, query);
     const entity = normalizeText(query?.entity || "invoices").toLowerCase();
     const format = normalizeText(query?.format || "csv").toLowerCase();
-    const sourceMap = {
-        invoices: state.invoices,
-        payments: state.payments,
-        expenses: state.expenses,
-        journal_entries: state.journalEntries,
-        tax_summaries: state.taxCodes,
-        profit_loss: (await buildBillingFinanceReport(client, "profit_loss", query, appUser)).rows,
-        balance_sheet: (await buildBillingFinanceReport(client, "balance_sheet", query, appUser)).rows,
-        trial_balance: (await buildBillingFinanceReport(client, "trial_balance", query, appUser)).rows,
-        general_ledger: (await buildBillingFinanceReport(client, "general_ledger", query, appUser)).rows
-    };
-    const rows = sourceMap[entity] || state.invoices;
+    let rows;
+    if (["profit_loss", "balance_sheet", "trial_balance", "general_ledger"].includes(entity)) {
+        rows = (await buildBillingFinanceReport(client, entity, query, appUser)).rows;
+    } else {
+        const state = await getBillingFinanceState(client, appUser, query);
+        if (entity === "journal_entries" && state.meta.accountName) {
+            throw httpError(400, "Choose All companies to export organization-wide journal entries.");
+        }
+        const sources = new Map([
+            ["invoices", state.invoices],
+            ["payments", state.payments],
+            ["expenses", state.expenses],
+            ["journal_entries", state.journalEntries],
+            ["tax_summaries", state.taxCodes]
+        ]);
+        rows = sources.get(entity) || state.invoices;
+    }
     const normalizedRows = Array.isArray(rows[0])
         ? rows
         : rows.map((row) => Object.values(row).map((value) => typeof value === "object" ? JSON.stringify(value) : value));

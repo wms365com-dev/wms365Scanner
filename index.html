@@ -10209,6 +10209,7 @@
                     <div>
                         <h2>Billing & Accounting</h2>
                         <p class="lead">Warehouse billing, accounting, profitability, tax, and accountant-ready exports for 3PL finance teams.</p>
+                        <span class="meta" id="financeCompanyScopeLabel"></span>
                     </div>
                     <div class="button-row">
                         <button class="btn ghost" id="financeRefreshBtn" type="button">Refresh</button>
@@ -11662,6 +11663,11 @@
         let warehouseUserAssignedCompaniesDraft = [];
         let warehouseUserAssignedFulfillmentLocationsDraft = [];
         let financeState = createEmptyFinanceState();
+        let financeCompanyScope = null;
+        let financeRefreshRequest = 0;
+        let financeReportRequest = 0;
+        let shipmentDataQualityScope = null;
+        let shipmentDataQualityRequest = 0;
         let activeFinanceTab = "dashboard";
         let selectedFinanceInvoiceId = "";
         const financeRateLineDrafts = [];
@@ -15778,6 +15784,10 @@
             }
             syncActiveCompanyFields(normalized, { force: force || normalized !== previous });
             updateActiveCompanyUi();
+            if (normalized !== previous) {
+                if (activeSection === "billing-finance") refreshBillingFinance({ silent: true }).catch(() => {});
+                if (activeSection === "backup") refreshShipmentDataQuality(true).catch(() => {});
+            }
             if (persist) saveState();
             if (rerender) refreshCompanyScopedUi();
             portalOrdersAllCompaniesRequested = !normalized;
@@ -21104,19 +21114,51 @@
             if (financeEl("financeExportEntity")) financeEl("financeExportEntity").innerHTML = exports.map((value) => `<option value="${attr(value)}">${esc(value.replace(/_/g, " "))}</option>`).join("");
         }
 
+        function financeReadUrl(path, params = new URLSearchParams(), company = getActiveCompany()) {
+            if (company) params.set("accountName", company);
+            const query = params.toString();
+            return query ? `${path}?${query}` : path;
+        }
+
+        function syncFinanceCompanyScope(company = getActiveCompany()) {
+            if (financeCompanyScope === company) return false;
+            financeCompanyScope = company;
+            financeRefreshRequest += 1;
+            financeReportRequest += 1;
+            financeState = {
+                ...createEmptyFinanceState(),
+                catalog: financeState.catalog,
+                taxCodes: financeState.taxCodes
+            };
+            selectedFinanceInvoiceId = "";
+            const filter = financeEl("financeCustomerFilter");
+            if (filter) filter.value = "";
+            for (const id of ["financeReportTitle", "financeReportHead", "financeReportBody", "financeMessage"]) {
+                const el = financeEl(id);
+                if (el) el.textContent = "";
+            }
+            return true;
+        }
+
         async function refreshBillingFinance({ silent = true } = {}) {
             if (!currentUserCanBillingFinance()) {
                 applyBillingFinanceAccessUi();
                 return;
             }
+            const company = getActiveCompany();
+            if (syncFinanceCompanyScope(company)) renderBillingFinance();
+            const request = ++financeRefreshRequest;
+            const isCurrent = () => request === financeRefreshRequest && company === getActiveCompany();
             try {
                 if (!silent) showMessage(financeEl("financeMessage"), "Refreshing Billing & Accounting...", "info");
-                financeState = { ...createEmptyFinanceState(), ...(await requestJson("/api/billing-finance")) };
+                const result = await requestJson(financeReadUrl("/api/billing-finance", new URLSearchParams(), company));
+                if (!isCurrent()) return;
+                financeState = { ...createEmptyFinanceState(), ...result };
                 applyBillingFinanceAccessUi();
                 renderBillingFinance();
                 if (!silent) showMessage(financeEl("financeMessage"), "Billing & Accounting refreshed.", "success");
             } catch (error) {
-                if (!silent) showMessage(financeEl("financeMessage"), error.message, "error");
+                if (isCurrent()) showMessage(financeEl("financeMessage"), error.message, "error");
             }
         }
 
@@ -21139,6 +21181,9 @@
         function renderBillingFinance() {
             applyBillingFinanceAccessUi();
             if (!currentUserCanBillingFinance()) return;
+            syncFinanceCompanyScope();
+            const scopeLabel = financeEl("financeCompanyScopeLabel");
+            if (scopeLabel) scopeLabel.textContent = financeCompanyScope || "All companies";
             document.querySelectorAll("[data-finance-tab]").forEach((button) => button.classList.toggle("active", button.dataset.financeTab === activeFinanceTab));
             document.querySelectorAll("[data-finance-part]").forEach((part) => part.classList.toggle("hidden", part.dataset.financePart !== activeFinanceTab));
             renderFinanceSelectors();
@@ -21157,7 +21202,11 @@
 
         function renderFinanceSelectors() {
             const profiles = financeState.profiles || [];
-            const customerOptions = `<option value="">All customers</option>${profiles.map((profile) => `<option value="${attr(profile.accountName)}">${esc(profile.customerName || profile.accountName)}</option>`).join("")}`;
+            const company = financeState.meta?.accountName;
+            const customers = company && !profiles.some((profile) => profile.accountName === company)
+                ? [...profiles, { accountName: company }]
+                : profiles;
+            const customerOptions = `<option value="">All customers</option>${customers.map((profile) => `<option value="${attr(profile.accountName)}">${esc(profile.customerName || profile.accountName)}</option>`).join("")}`;
             ["financeCustomerFilter", "financeEventCustomer", "financeInvoiceCustomer", "financePaymentCustomer", "financeExpenseCustomer"].forEach((id) => {
                 const el = financeEl(id);
                 if (!el) return;
@@ -21534,13 +21583,19 @@
         }
 
         async function runFinanceReport() {
+            const company = getActiveCompany();
+            const request = ++financeReportRequest;
             try {
                 const key = financeEl("financeReportSelect").value;
-                const report = (await requestJson(`/api/billing-finance/reports/${encodeURIComponent(key)}?from=${encodeURIComponent(financeEl("financeFromDate").value || "")}&to=${encodeURIComponent(financeEl("financeToDate").value || "")}`)).report;
+                const params = new URLSearchParams({ from: financeEl("financeFromDate").value || "", to: financeEl("financeToDate").value || "" });
+                const report = (await requestJson(financeReadUrl(`/api/billing-finance/reports/${encodeURIComponent(key)}`, params, company))).report;
+                if (request !== financeReportRequest || company !== getActiveCompany()) return;
                 financeEl("financeReportTitle").textContent = report.title || "Report";
                 financeEl("financeReportHead").innerHTML = `<tr>${(report.columns || []).map((column) => `<th>${esc(column)}</th>`).join("")}</tr>`;
                 financeEl("financeReportBody").innerHTML = (report.rows || []).map((row) => `<tr>${row.map((cell) => `<td>${typeof cell === "number" ? esc(money(cell)) : esc(cell)}</td>`).join("")}</tr>`).join("") || `<tr><td>No report rows.</td></tr>`;
-            } catch (error) { showMessage(financeEl("financeMessage"), error.message, "error"); }
+            } catch (error) {
+                if (request === financeReportRequest && company === getActiveCompany()) showMessage(financeEl("financeMessage"), error.message, "error");
+            }
         }
 
         async function exportFinanceReport() {
@@ -21551,6 +21606,7 @@
         }
 
         async function exportFinanceEntity() {
+            const company = getActiveCompany();
             try {
                 const params = new URLSearchParams({
                     entity: financeEl("financeExportEntity").value,
@@ -21559,11 +21615,14 @@
                     to: financeEl("financeToDate").value || "",
                     customer: financeEl("financeCustomerFilter").value || ""
                 });
-                const payload = await requestJson(`/api/billing-finance/export?${params.toString()}`);
+                const payload = await requestJson(financeReadUrl("/api/billing-finance/export", params, company));
+                if (company !== getActiveCompany()) return;
                 const exported = payload.export || {};
                 downloadBlob(exported.content || "", exported.filename || `wms365-finance-export-${fileStamp()}.csv`, exported.mimeType || "text/csv;charset=utf-8");
                 showMessage(financeEl("financeMessage"), "Accountant export generated.", "success");
-            } catch (error) { showMessage(financeEl("financeMessage"), error.message, "error"); }
+            } catch (error) {
+                if (company === getActiveCompany()) showMessage(financeEl("financeMessage"), error.message, "error");
+            }
         }
 
         function onBillingOwnerInput() {
@@ -32182,15 +32241,26 @@
 
         async function refreshShipmentDataQuality(silent = true) {
             if (!currentUserIsSuperAdmin()) return;
+            const company = getActiveCompany();
+            const request = ++shipmentDataQualityRequest;
+            const isCurrent = () => request === shipmentDataQualityRequest && company === getActiveCompany();
+            if (shipmentDataQualityScope !== company) {
+                shipmentDataQualityScope = company;
+                renderShipmentDataQualityFindings([]);
+                if (ui.shipmentDataQualityMeta) ui.shipmentDataQualityMeta.textContent = company || "All companies";
+            }
             try {
                 const status = norm(ui.shipmentDataQualityStatus?.value || "OPEN");
-                const response = await requestJson(`/api/admin/shipment-data-quality/findings?status=${encodeURIComponent(status)}&limit=1000`);
+                const params = new URLSearchParams({ status, limit: "1000" });
+                if (company) params.set("accountName", company);
+                const response = await requestJson(`/api/admin/shipment-data-quality/findings?${params}`);
+                if (!isCurrent()) return;
                 const findings = Array.isArray(response.findings) ? response.findings : [];
                 renderShipmentDataQualityFindings(findings);
-                if (ui.shipmentDataQualityMeta) ui.shipmentDataQualityMeta.textContent = `${num(findings.length)} ${status.toLowerCase()} finding${findings.length === 1 ? "" : "s"} | Nightly 3:00 AM Eastern`;
+                if (ui.shipmentDataQualityMeta) ui.shipmentDataQualityMeta.textContent = `${company || "All companies"} | ${num(findings.length)} ${status.toLowerCase()} finding${findings.length === 1 ? "" : "s"}`;
                 if (!silent) showMessage(ui.shipmentDataQualityMessage, `Loaded ${num(findings.length)} shipment data-quality finding${findings.length === 1 ? "" : "s"}.`, "success");
             } catch (error) {
-                showMessage(ui.shipmentDataQualityMessage, error.message, "error");
+                if (isCurrent()) showMessage(ui.shipmentDataQualityMessage, error.message, "error");
             }
         }
 
