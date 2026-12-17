@@ -8,7 +8,10 @@ const {
     enqueueReleaseAutoPrint,
     getReleaseAutoPrintRetrySeconds
 } = require("./release-auto-print");
-const { MAX_PORTAL_DOCUMENT_BYTES, MAX_PORTAL_DOCUMENT_REQUEST_BYTES, exceedsPortalDocumentLimit, isPortalDocumentJsonRequest } = require("./portal-document-upload-limits");
+const {
+    MAX_PORTAL_DOCUMENT_BYTES, MAX_PORTAL_DOCUMENT_REQUEST_BYTES, MAX_PORTAL_REPLACEMENT_REQUEST_BYTES,
+    exceedsPortalDocumentLimit, isPortalDocumentJsonRequest, isPortalDraftAttachmentReplacementRequest
+} = require("./portal-document-upload-limits");
 const { getPortalShipmentEmailAddressing } = require("./shipment-email-addressing");
 const path = require("path");
 const zlib = require("zlib");
@@ -404,7 +407,7 @@ const DATABASE_HEALTH_TIMEOUT_MS = Math.max(1000, Number.parseInt(readEnv("DATAB
 const DATABASE_HEALTH_WATCHDOG_INTERVAL_MS = Math.max(10000, Number.parseInt(readEnv("DATABASE_HEALTH_WATCHDOG_INTERVAL_MS", "30000") || "30000", 10) || 30000);
 const DATABASE_HEALTH_WATCHDOG_FAILURE_LIMIT = Math.max(2, Number.parseInt(readEnv("DATABASE_HEALTH_WATCHDOG_FAILURE_LIMIT", "3") || "3", 10) || 3);
 const DATABASE_INITIALIZATION_LOCK_KEY = "wms365:database-initialization:v1";
-const DATABASE_SCHEMA_VERSION = "2026-12-05-portal-inbound-delivery-plan-v1";
+const DATABASE_SCHEMA_VERSION = "2026-12-17-portal-draft-attachment-owner-v1";
 const PORTAL_INBOUND_STATUS_VALUES = ["DRAFT", "SUBMITTED", "ARRIVED", "RECEIVED",
     "RECEIVED_PENDING_PUTAWAY", "PARTIALLY_PUTAWAY", "PUTAWAY_COMPLETE", "CANCELLED"];
 const PORTAL_INBOUND_STATUS_CHECK = "portal_inbounds_status_check";
@@ -483,6 +486,7 @@ const DATABASE_SCHEMA_REQUIRED_COLUMNS = Object.freeze([
     ["portal_orders", "planned_carrier_name"],
     ["portal_orders", "planned_service_level"],
     ["portal_orders", "picked_pallet_details"],
+    ["portal_order_documents", "uploaded_by_portal_access_id"],
     ["portal_inbounds", "status"],
     ["portal_ship_to_addresses", "verification_status"],
     ["warehouse_tasks", "fulfillment_location_id"],
@@ -1429,6 +1433,7 @@ const jsonBodyParser = express.json({
     }
 });
 const portalDocumentBodyParser = express.json({ limit: MAX_PORTAL_DOCUMENT_REQUEST_BYTES });
+const portalAttachmentReplacementBodyParser = express.json({ limit: MAX_PORTAL_REPLACEMENT_REQUEST_BYTES });
 const connectorBodyParser = express.json({ limit: "64kb", verify: (req, _res, buffer) => { req.rawBody = Buffer.from(buffer); } });
 app.use((req, res, next) => {
     const pathName = req.path || req.url || "";
@@ -1437,6 +1442,7 @@ app.use((req, res, next) => {
         return next();
     }
     if (isPortalDocumentJsonRequest(req.method, pathName)) return portalDocumentBodyParser(req, res, next);
+    if (isPortalDraftAttachmentReplacementRequest(req.method, pathName)) return portalAttachmentReplacementBodyParser(req, res, next);
     return jsonBodyParser(req, res, next);
 });
 app.use(express.urlencoded({ extended: false, limit: "64kb" }));
@@ -7091,8 +7097,9 @@ app.get("/api/portal/orders", async (req, res, next) => {
             throw httpError(400, "Choose a valid sales order status.");
         }
         res.setHeader("Cache-Control", "no-store");
+        const orders = await getPortalOrdersForAccount(session.access.accountName, pool, { status: requestedStatus });
         res.json({
-            orders: await getPortalOrdersForAccount(session.access.accountName, pool, { status: requestedStatus })
+            orders: await addPortalDraftAttachmentControls(pool, session, orders)
         });
     } catch (error) {
         if (error.statusCode === 401) {
@@ -7593,6 +7600,31 @@ app.post("/api/portal/orders/:id/documents", async (req, res, next) => {
     }
 });
 
+app.patch("/api/portal/orders/:id/documents/:documentId", (req, res, next) =>
+    handlePortalDraftAttachmentChange(req, res, next, true));
+app.delete("/api/portal/orders/:id/documents/:documentId", (req, res, next) =>
+    handlePortalDraftAttachmentChange(req, res, next, false));
+
+async function handlePortalDraftAttachmentChange(req, res, next, replace) {
+    try {
+        const session = await requirePortalSession(req);
+        assertCompanyFeatureEnabledForOwnerRow(session.accessRow, COMPANY_FEATURE_KEYS.ORDER_ENTRY);
+        assertPortalPermission(session, PORTAL_PERMISSION_KEYS.ORDER_ENTRY);
+        assertPortalPermission(session, PORTAL_PERMISSION_KEYS.DOCUMENT_ACCESS);
+        const orderId = readPortalAttachmentId(req.params.id);
+        const documentId = readPortalAttachmentId(req.params.documentId);
+        const replacement = replace ? sanitizePortalOrderDocumentInput(req.body?.document) : null;
+        if (replace && !replacement) throw httpError(400, "Choose a replacement file.");
+        const order = await withTransaction((client) =>
+            changePortalDraftAttachment(client, session, orderId, documentId, replacement));
+        res.setHeader("Cache-Control", "no-store");
+        res.json({ success: true, order });
+    } catch (error) {
+        if (error.statusCode === 401) clearPortalSessionCookie(res, req);
+        next(error);
+    }
+}
+
 app.post("/api/portal/orders/:id/release", async (req, res, next) => {
     try {
         const session = await requirePortalSession(req);
@@ -7604,6 +7636,9 @@ app.post("/api/portal/orders/:id/release", async (req, res, next) => {
         const releaseOptions = sanitizePortalOrderReleaseOptions(req.body);
         const order = await withTransaction(async (client) => {
             if (releaseOptions.shippingLabelAttached) {
+                // Serialize the document check with Draft removal and replacement.
+                await client.query("select id from portal_orders where id = $1 and account_name = $2 for update",
+                    [orderId, session.access.accountName]);
                 await assertPortalOrderHasCustomerDocuments(client, orderId, session.access.accountName);
             }
             return releasePortalOrder(client, session.accessRow, orderId, releaseOptions);
@@ -9200,7 +9235,7 @@ async function applyPendingAdditiveMigrations(databasePool = pool) {
         join pg_class c on c.oid = to_regclass(objects.name)
         left join pg_attribute a on a.attrelid = c.oid and a.attnum > 0 and not a.attisdropped
     `, [
-        ["company_fulfillment_locations", "portal_orders", "portal_inbounds", "item_kit_components",
+        ["company_fulfillment_locations", "portal_orders", "portal_order_documents", "portal_inbounds", "item_kit_components",
             "idx_item_kit_components_parent", "idx_item_kit_components_component"]
     ]);
     const existing = new Set(rows.map(({ name }) => name));
@@ -9212,6 +9247,7 @@ async function applyPendingAdditiveMigrations(databasePool = pool) {
         ["company_fulfillment_locations", "default_pickable_bin", "text not null default ''"],
         ["portal_orders", "planned_carrier_name", "text not null default ''"],
         ["portal_orders", "planned_service_level", "text not null default ''"],
+        ["portal_order_documents", "uploaded_by_portal_access_id", "bigint"],
         ["portal_inbounds", "receiving_draft", "jsonb"],
         ["portal_inbounds", "delivery_plan", "jsonb"]
     ];
@@ -10840,6 +10876,7 @@ async function initializeDatabase() {
         );
     `);
     await pool.query("alter table portal_order_documents add column if not exists document_category text not null default 'GENERAL'");
+    await pool.query("alter table portal_order_documents add column if not exists uploaded_by_portal_access_id bigint");
     await pool.query("update portal_order_documents set document_category = 'GENERAL' where document_category is null or document_category = ''");
     await pool.query(`
         create table if not exists portal_order_shipment_lines (
@@ -20943,7 +20980,7 @@ async function getPortalOrdersForAccount(accountName, client = pool, { status = 
     const documentsResult = orderIds.length
         ? await client.query(
             `
-                select *
+                select id, order_id, file_name, file_type, file_size, document_category, uploaded_by, created_at
                 from portal_order_documents
                 where order_id = any($1::bigint[])
                 order by created_at asc, id asc
@@ -22308,7 +22345,7 @@ async function savePortalOrderDraftForAccount(
     }
     let autoFillResult = null;
     if (documents.length) {
-        const insertedDocuments = await insertPortalOrderDocuments(client, savedOrderId, documents, uploadedBy || activityActor || "");
+        const insertedDocuments = await insertPortalOrderDocuments(client, savedOrderId, documents, uploadedBy || activityActor || "", portalAccessId);
         const savedOrderForAutofill = await getPortalOrderById(client, savedOrderId, normalizedAccount, downloadPathPrefix);
         autoFillResult = await autofillPortalOrderShipmentFromShippingLabels(client, savedOrderForAutofill, insertedDocuments, {
             actor: activityActor || uploadedBy || ""
@@ -22475,7 +22512,8 @@ async function savePortalOrderDocumentsForAccount(
         downloadPathPrefix = "/api/admin/portal-order-documents",
         activityActor = "",
         uploadedBy = "",
-        allowShippedDocuments = true
+        allowShippedDocuments = true,
+        uploaderPortalAccessId = null
     } = {}
 ) {
     const normalizedAccount = normalizeText(accountName);
@@ -22493,7 +22531,7 @@ async function savePortalOrderDocumentsForAccount(
         throw httpError(400, "Upload up to 5 documents at a time.");
     }
 
-    const insertedDocuments = await insertPortalOrderDocuments(client, order.id, documents, uploadedBy || activityActor || "");
+    const insertedDocuments = await insertPortalOrderDocuments(client, order.id, documents, uploadedBy || activityActor || "", uploaderPortalAccessId);
     const autoFillResult = await autofillPortalOrderShipmentFromShippingLabels(client, order, insertedDocuments, {
         actor: activityActor || uploadedBy || ""
     });
@@ -22510,6 +22548,89 @@ async function savePortalOrderDocumentsForAccount(
         ].filter(Boolean).join(" | ")
     );
     return updatedOrder;
+}
+
+const PORTAL_DRAFT_ATTACHMENT_CATEGORIES = [
+    PORTAL_ORDER_DOCUMENT_CATEGORIES.GENERAL,
+    PORTAL_ORDER_DOCUMENT_CATEGORIES.SHIPMENT_BOL,
+    PORTAL_ORDER_DOCUMENT_CATEGORIES.SHIPMENT_PACKING_SLIP,
+    PORTAL_ORDER_DOCUMENT_CATEGORIES.SHIPMENT_LOAD_PHOTO,
+    PORTAL_ORDER_DOCUMENT_CATEGORIES.SHIPPING_LABEL
+];
+
+function readPortalAttachmentId(value) {
+    if (!/^[1-9]\d*$/.test(value) || !Number.isSafeInteger(Number(value))) {
+        throw httpError(400, "A valid order and attachment are required.");
+    }
+    return Number(value);
+}
+
+async function getPortalDraftEditableAttachmentIds(client, session, orderIds) {
+    if (!orderIds.length) return new Set();
+    const { rows } = await client.query(
+        `select d.id::text from portal_order_documents d join portal_orders o on o.id = d.order_id
+         join company_fulfillment_locations cfl on cfl.account_name = o.account_name
+             and cfl.fulfillment_location_id = o.fulfillment_location_id
+             and cfl.allow_outbound = true and cfl.customer_portal_visible = true
+         join fulfillment_locations fl on fl.id = cfl.fulfillment_location_id and fl.is_active = true
+         where o.id = any($1::bigint[]) and o.account_name = $2
+           and o.status = 'DRAFT' and o.archived_at is null
+           and d.warehouse_shipment_id is null and d.document_category = any($5::text[])
+           and (d.document_category <> 'SHIPPING_LABEL' or coalesce(btrim(o.shipped_tracking_reference), '') = '')
+           and (
+             d.uploaded_by_portal_access_id = $3
+             or (
+                 d.uploaded_by_portal_access_id is null and o.portal_access_id = $3
+                 and d.created_at = o.created_at and lower(btrim(d.uploaded_by)) = $4
+             )
+           )`,
+        [orderIds, session.access.accountName, session.accessRow.id, normalizeEmail(session.access.email), PORTAL_DRAFT_ATTACHMENT_CATEGORIES]
+    );
+    return new Set(rows.map(({ id }) => id));
+}
+
+async function addPortalDraftAttachmentControls(client, session, orders) {
+    if (!portalSessionHasPermission(session, PORTAL_PERMISSION_KEYS.DOCUMENT_ACCESS)) return orders;
+    const ids = orders.filter((order) => order.status === "DRAFT" && order.documents?.length).map((order) => order.id);
+    const editable = await getPortalDraftEditableAttachmentIds(client, session, ids);
+    return orders.map((order) => order.status !== "DRAFT" || !order.documents?.length ? order : {
+        ...order,
+        documents: order.documents.map((doc) => ({ ...doc, canEditDraftAttachment: editable.has(doc.id) }))
+    });
+}
+
+async function changePortalDraftAttachment(client, session, orderId, documentId, replacement = null) {
+    const accountName = session.access.accountName;
+    const locked = await client.query(
+        "select order_code, status, archived_at from portal_orders where id = $1 and account_name = $2 for update",
+        [orderId, accountName]
+    );
+    const current = locked.rows[0];
+    if (!current) throw httpError(404, "That sales order could not be found.");
+    if (current.status !== "DRAFT" || current.archived_at) {
+        throw httpError(409, "Attachments can only be removed or replaced while the sales order is in Draft.");
+    }
+    const editable = await getPortalDraftEditableAttachmentIds(client, session, [orderId]);
+    if (!editable.has(String(documentId))) throw httpError(404, "That editable attachment could not be found.");
+
+    const changed = replacement
+        ? await client.query(
+            `update portal_order_documents
+             set file_name = $3, file_type = $4, file_size = $5, file_data = $6,
+                 uploaded_by = $7, uploaded_by_portal_access_id = $8, created_at = now()
+             where id = $1 and order_id = $2 and warehouse_shipment_id is null
+             returning id`,
+            [documentId, orderId, replacement.fileName, replacement.fileType, replacement.fileSize,
+                replacement.fileBuffer, session.access.email, session.accessRow.id])
+        : await client.query(
+            "delete from portal_order_documents where id = $1 and order_id = $2 and warehouse_shipment_id is null returning id",
+            [documentId, orderId]);
+    if (!changed.rowCount) throw httpError(404, "That editable attachment could not be found.");
+    await insertActivity(client, "order",
+        `${replacement ? "Replaced" : "Removed"} a customer attachment on draft sales order ${current.order_code}`,
+        `${accountName} | Attachment ID ${documentId} | Portal access ID ${session.accessRow.id}`);
+    const order = await getPortalOrderById(client, orderId, accountName, "/api/portal/order-documents");
+    return (await addPortalDraftAttachmentControls(client, session, [order]))[0];
 }
 
 function assertPortalOrderCanReceiveDocuments(status, { allowShippedDocuments = true } = {}) {
@@ -22792,7 +22913,8 @@ async function savePortalOrderDocuments(client, accessRow, orderId, rawPayload) 
         downloadPathPrefix: "/api/portal/order-documents",
         activityActor: "Company portal",
         uploadedBy: access.email || "Company portal",
-        allowShippedDocuments: false
+        allowShippedDocuments: false,
+        uploaderPortalAccessId: accessRow.id
     });
 }
 
@@ -24070,15 +24192,15 @@ async function savePortalCatalogItem(client, accessRow, rawItem, originalSku = "
     });
 }
 
-async function insertPortalOrderDocuments(client, orderId, documents, uploadedBy = "") {
+async function insertPortalOrderDocuments(client, orderId, documents, uploadedBy = "", uploaderPortalAccessId = null) {
     const insertedDocuments = [];
     for (const document of documents) {
         const insertResult = await client.query(
             `
                 insert into portal_order_documents (
-                    order_id, file_name, file_type, file_size, file_data, document_category, uploaded_by
+                    order_id, file_name, file_type, file_size, file_data, document_category, uploaded_by, uploaded_by_portal_access_id
                 )
-                values ($1, $2, $3, $4, $5, $6, $7)
+                values ($1, $2, $3, $4, $5, $6, $7, $8)
                 returning id, order_id, file_name, file_type, file_size, file_data, document_category, uploaded_by, created_at
             `,
             [
@@ -24088,7 +24210,8 @@ async function insertPortalOrderDocuments(client, orderId, documents, uploadedBy
                 document.fileSize,
                 document.fileBuffer,
                 inferPortalOrderDocumentCategory(document),
-                normalizeFreeText(uploadedBy)
+                normalizeFreeText(uploadedBy),
+                uploaderPortalAccessId
             ]
         );
         insertedDocuments.push(insertResult.rows[0]);
@@ -48128,6 +48251,9 @@ module.exports = {
     assertSafeUploadContent,
     sanitizeInventoryMoveImages,
     assertPortalOrderCanReceiveDocuments,
+    getPortalDraftEditableAttachmentIds,
+    changePortalDraftAttachment,
+    readPortalAttachmentId,
     isCompanyPaywallStatusAllowed,
     buildCompanyBillingHoldPayload,
     createCompanyBillingHoldError,

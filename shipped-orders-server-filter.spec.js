@@ -31,7 +31,8 @@ if (!desktop.includes('&& getPortalOrdersRequestStatus() === statusKey')
     || !desktop.includes('String(getActiveWarehouseAssignment()?.fulfillmentLocationId || "") === String(locationId || "")')) {
     throw new Error("Rapid Sales Orders filter changes can still apply stale server responses.");
 }
-if (!server.includes('orders: await getPortalOrdersForAccount(session.access.accountName, pool, { status: requestedStatus })')) {
+if (!server.includes('const orders = await getPortalOrdersForAccount(session.access.accountName, pool, { status: requestedStatus })')
+    || !server.includes('orders: await addPortalDraftAttachmentControls(pool, session, orders)')) {
     throw new Error("Customer portal order API does not pass its validated status filter to the account-scoped query.");
 }
 if (!server.includes('const filters = ["o.account_name = $1", "o.status <> \'ARCHIVED\'"];')) {

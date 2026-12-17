@@ -3619,8 +3619,11 @@
             ui.portalMobileMoreButton?.addEventListener("click", togglePortalMobileMore);
             ui.billingHoldLogoutBtn?.addEventListener("click", logout);
             ui.orderPanel.addEventListener("click", onDocumentPreviewClick);
+            ui.orderFormDocuments?.addEventListener("click", onDraftAttachmentClick);
+            ui.orderFormDocuments?.addEventListener("change", onDraftAttachmentReplacement);
             ui.ordersList.addEventListener("click", onOrdersListClick);
             ui.ordersList.addEventListener("change", onOrderDocumentSelectionChange);
+            ui.ordersList.addEventListener("change", onDraftAttachmentReplacement);
             ui.shippedOrdersList.addEventListener("click", onShippedOrdersListClick);
             ui.shippedOrderDetails.addEventListener("click", onDocumentPreviewClick);
             ui.orderStatusFilterButtons.forEach((button) => button.addEventListener("click", () => applyOrderStatusFilter(button.dataset.orderStatusFilter)));
@@ -4449,10 +4452,11 @@
             return type === "application/pdf" || type.startsWith("image/");
         }
 
-        function renderDocumentActions(document) {
+        function renderDocumentActions(document, draftOrder = null) {
             const fileName = document.fileName || "Document";
             const fileType = document.fileType || inferDocumentMimeType(fileName);
             const fileLabel = `${fileName}${document.fileSize ? ` (${formatDocumentFileSize(document.fileSize)})` : ""}`;
+            const editable = draftOrder?.status === "DRAFT" && document.canEditDraftAttachment === true;
             return `
                 <div class="document-row">
                     <div class="document-row-name">
@@ -4462,6 +4466,13 @@
                     <div class="button-row">
                         ${isPreviewableDocument(fileName, fileType) ? `<button class="btn ghost mini" type="button" data-preview-document="${attr(document.downloadUrl)}" data-document-name="${attr(fileName)}" data-document-type="${attr(fileType)}">Preview</button>` : ""}
                         <a class="btn ghost mini" href="${attr(document.downloadUrl)}" target="_blank" rel="noopener">Download</a>
+                        ${editable ? `
+                            <button class="btn ghost mini" type="button" data-replace-draft-attachment aria-label="Replace ${attr(fileName)}">Replace</button>
+                            <input hidden type="file" accept="application/pdf,image/jpeg,image/png,image/webp"
+                                data-replace-attachment-file="${attr(document.id)}" data-document-order="${attr(draftOrder.id)}">
+                            <button class="btn ghost mini" type="button" data-remove-draft-attachment="${attr(document.id)}"
+                                data-document-order="${attr(draftOrder.id)}" aria-label="Remove ${attr(fileName)}">Remove</button>
+                        ` : ""}
                     </div>
                 </div>
             `;
@@ -5385,12 +5396,12 @@
             `).join("");
         }
 
-        function renderDocumentList(documents = [], title = "Order Documents") {
+        function renderDocumentList(documents = [], title = "Order Documents", draftOrder = null) {
             if (!documents.length) return "";
             return `
                 <div class="order-documents">
                     <strong>${esc(title)}</strong>
-                    ${documents.map(renderDocumentActions).join("")}
+                    ${documents.map((document) => renderDocumentActions(document, draftOrder)).join("")}
                 </div>
             `;
         }
@@ -5407,7 +5418,7 @@
             ui.orderFormDocuments.classList.remove("hidden");
             ui.orderFormDocuments.innerHTML = `
                 <strong>Already Attached</strong>
-                ${documents.map(renderDocumentActions).join("")}
+                ${documents.map((document) => renderDocumentActions(document, order)).join("")}
             `;
         }
 
@@ -5611,7 +5622,7 @@
                                 <div class="line-items">
                                     ${renderOrderLineCards(order.lines)}
                                 </div>
-                                ${renderDocumentList(order.documents || [], "Shipping Labels / Order Documents")}
+                                ${renderDocumentList(order.documents || [], "Shipping Labels / Order Documents", order)}
                                 ${canCustomerUploadOrderDocuments(order) ? `
                                     <div class="order-document-upload">
                                         <label class="field">
@@ -8649,6 +8660,7 @@
         }
 
         async function onOrdersListClick(event) {
+            if (await onDraftAttachmentClick(event)) return;
             const clearOrderDocumentSelection = event.target.closest("[data-clear-order-document-selection]");
             if (clearOrderDocumentSelection) {
                 const orderId = String(clearOrderDocumentSelection.dataset.clearOrderDocumentSelection || "");
@@ -8739,6 +8751,57 @@
                     setView("orders");
                     setMessage(`Archived draft ${response?.order?.orderCode || order.orderCode}. It will not reserve stock or re-import from the same store sync record.`, "success");
                     return response;
+                });
+            } catch (error) {
+                setMessage(error.message, "error");
+            }
+        }
+
+        async function onDraftAttachmentClick(event) {
+            const replace = event.target.closest("[data-replace-draft-attachment]");
+            if (replace) {
+                replace.closest(".document-row")?.querySelector("[data-replace-attachment-file]")?.click();
+                return true;
+            }
+            const remove = event.target.closest("[data-remove-draft-attachment]");
+            if (!remove) return false;
+            const order = portalState.orders.find((entry) => entry.id === remove.dataset.documentOrder);
+            const document = order?.documents?.find((entry) => entry.id === remove.dataset.removeDraftAttachment);
+            if (document && window.confirm(`Remove "${document.fileName}" from this draft?`)) {
+                await submitDraftAttachmentChange(order.id, document.id, remove);
+            }
+            return true;
+        }
+
+        async function onDraftAttachmentReplacement(event) {
+            const input = event.target.closest("[data-replace-attachment-file]");
+            if (!input || !input.files?.length) return;
+            const file = input.files[0];
+            input.value = "";
+            const button = input.closest(".document-row")?.querySelector("[data-replace-draft-attachment]");
+            await submitDraftAttachmentChange(input.dataset.documentOrder, input.dataset.replaceAttachmentFile, button, file);
+        }
+
+        async function submitDraftAttachmentChange(orderId, documentId, button, file = null) {
+            const order = portalState.orders.find((entry) => entry.id === orderId);
+            if (order?.status !== "DRAFT" || !order.documents?.some((entry) =>
+                entry.id === documentId && entry.canEditDraftAttachment === true)) return;
+            try {
+                await runActionWithFeedback({
+                    button,
+                    busyLabel: file ? "Replacing..." : "Removing...",
+                    progressMessage: file ? "Replacing attachment..." : "Removing attachment..."
+                }, async () => {
+                    const [document] = file ? await readOrderDocumentFiles([file]) : [];
+                    const response = await requestJson(
+                        `/api/portal/orders/${encodeURIComponent(orderId)}/documents/${encodeURIComponent(documentId)}`,
+                        file ? { method: "PATCH", body: JSON.stringify({ document }) } : { method: "DELETE" }
+                    );
+                    const updated = sanitizeOrder(response.order);
+                    order.documents = updated.documents;
+                    renderOrders();
+                    if (String(portalState.editingOrderId) === orderId) renderOrderFormDocuments(order);
+                    setMessage(file ? "Attachment replaced." : "Attachment removed.", "success");
                 });
             } catch (error) {
                 setMessage(error.message, "error");
@@ -9644,6 +9707,7 @@
                 fileType: String(document.fileType || document.file_type || document.mimeType || document.mime_type || "").trim(),
                 downloadUrl,
                 uploadedBy: String(document.uploadedBy || document.uploaded_by || "").trim(),
+                canEditDraftAttachment: document.canEditDraftAttachment === true,
                 createdAt: document.createdAt || document.created_at || null
             };
         }
