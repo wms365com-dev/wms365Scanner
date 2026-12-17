@@ -21212,7 +21212,7 @@
             ["financeCustomerFilter", "financeEventCustomer", "financeInvoiceCustomer", "financePaymentCustomer", "financeExpenseCustomer"].forEach((id) => {
                 const el = financeEl(id);
                 if (!el) return;
-                const current = el.value;
+                const current = id === "financeExpenseCustomer" && company ? company : el.value;
                 el.innerHTML = id === "financeCustomerFilter" ? customerOptions : customerOptions.replace("All customers", "Choose customer");
                 if ([...el.options].some((option) => option.value === current)) el.value = current;
             });
@@ -21517,8 +21517,10 @@
 
         async function saveFinanceExpense(event) {
             event.preventDefault();
+            const company = getActiveCompany();
             try {
                 await requestJson("/api/billing-finance/expenses", { method: "POST", body: JSON.stringify({
+                    accountName: company,
                     vendor: financeEl("financeExpenseVendor").value,
                     expenseCategory: financeEl("financeExpenseCategory").value,
                     expenseDate: financeEl("financeExpenseDate").value,
@@ -21533,9 +21535,12 @@
                     warehouseReference: financeEl("financeExpenseWarehouse").value,
                     notes: financeEl("financeExpenseNotes").value
                 }) });
+                if (company !== getActiveCompany()) return;
                 await refreshBillingFinance({ silent: true });
-                showMessage(financeEl("financeMessage"), "Expense saved.", "success");
-            } catch (error) { showMessage(financeEl("financeMessage"), error.message, "error"); }
+                if (company === getActiveCompany()) showMessage(financeEl("financeMessage"), "Expense saved.", "success");
+            } catch (error) {
+                if (company === getActiveCompany()) showMessage(financeEl("financeMessage"), error.message, "error");
+            }
         }
 
         async function saveFinanceVendor(event) {
