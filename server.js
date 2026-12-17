@@ -45890,14 +45890,23 @@ async function saveBillingFinanceVendor(client, input) {
 }
 
 async function saveBillingFinanceExpense(client, input, appUser) {
+    const selectedCompany = normalizeText(input?.accountName || "");
+    const explicitReference = normalizeText(input?.customerReference || "");
+    if (selectedCompany && explicitReference && selectedCompany !== explicitReference) {
+        throw httpError(400, "The expense customer must match the selected company.");
+    }
+    const customerReference = explicitReference || selectedCompany;
+    if (customerReference) await assertBillingFinanceCustomerAccess(client, appUser, customerReference);
+    if (selectedCompany) {
+        const owner = await client.query("select id from owner_accounts where name = $1 and is_active = true", [selectedCompany]);
+        if (owner.rowCount !== 1) throw httpError(404, "The selected company could not be found.");
+    }
     const masterCustomer = await getDefaultMasterCustomer(client);
     const vendorName = normalizeFreeText(input?.vendor || input?.vendorName);
     let vendorId = toPositiveInt(input?.vendorId);
     if (!vendorId && vendorName) {
         vendorId = Number((await saveBillingFinanceVendor(client, { vendorName })).id);
     }
-    const customerReference = normalizeText(input?.customerReference || "");
-    if (customerReference) await assertBillingFinanceCustomerAccess(client, appUser, customerReference);
     const amountBeforeTax = roundMoney(input?.amountBeforeTax ?? input?.amount_before_tax);
     const taxAmount = roundMoney(input?.taxAmount ?? input?.tax_amount);
     const totalAmount = roundMoney(input?.totalAmount ?? amountBeforeTax + taxAmount);
