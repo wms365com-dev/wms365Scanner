@@ -32737,13 +32737,7 @@ async function savePortalShippingConfirmation(client, order, rawConfirmation, ap
         await assertPortalShipmentEmailReady(client, order);
     }
 
-    let shortageInvestigationResult = { moves: [], skipped: [], holdLocation: "" };
     if (transitionToShipped) {
-        if (confirmation.moveShortageToInvestigation && shipmentQuantityWarnings.length) {
-            shortageInvestigationResult = await movePortalShipmentShortagesToInvestigationHold(client, order, shipmentLineConfirmations, {
-                appUser
-            });
-        }
         await consumePortalOrderInventory(client, order, {
             shipmentLines: shipmentLineConfirmations,
             appUser,
@@ -32821,7 +32815,12 @@ async function savePortalShippingConfirmation(client, order, rawConfirmation, ap
     }
 
     const updatedOrder = await getPortalOrderById(client, order.id, order.accountName);
+    let shortageInvestigationResult = { moves: [], skipped: [], holdLocation: "" };
     if (transitionToShipped) {
+        // The shipped order no longer reserves stock. Keep the hold move in the same transaction.
+        if (confirmation.moveShortageToInvestigation && shipmentQuantityWarnings.length) {
+            shortageInvestigationResult = await movePortalShipmentShortagesToInvestigationHold(client, updatedOrder, shipmentLineConfirmations, { appUser });
+        }
         const billingExceptions = [];
         updatedOrder.billingEventsCreated = await createPortalOrderBillingEvents(client, updatedOrder, { billingExceptions });
         if (billingExceptions.length) {
@@ -38891,6 +38890,7 @@ async function moveAllocationShortageGroupsToInvestigationHold(client, order, gr
     const fulfillmentLocation = await resolveFulfillmentLocationForWarehouseRule(client, order);
     const holdLocation = await ensureInvestigationHoldLocation(client, accountName, "", { fulfillmentLocation });
     result.holdLocation = holdLocation;
+    const shipmentClosed = order.status === "SHIPPED";
 
     for (const group of groups.values()) {
         const requestedQuantity = toPositiveInt(group.shortageQuantity);
@@ -38919,7 +38919,9 @@ async function moveAllocationShortageGroupsToInvestigationHold(client, order, gr
         }
 
         const currentQuantity = Number(inventoryLine.quantity) || 0;
-        const otherActiveQuantity = await getInventoryLineActiveCommitmentExcludingOrder(client, inventoryLine.id, orderId);
+        const otherActiveQuantity = shipmentClosed
+            ? (await getInventoryLineCommitment(client, inventoryLine.id)).activeQuantity
+            : await getInventoryLineActiveCommitmentExcludingOrder(client, inventoryLine.id, orderId);
         const keepQuantity = Math.max(Number(group.keepQuantity) || 0, 0);
         const safeMoveQuantity = Math.min(requestedQuantity, Math.max(currentQuantity - otherActiveQuantity - keepQuantity, 0));
         if (safeMoveQuantity <= 0) {
@@ -38941,6 +38943,7 @@ async function moveAllocationShortageGroupsToInvestigationHold(client, order, gr
             trackingLevel
         }, safeMoveQuantity, {
             actionLabel: "move shorted stock to investigation hold",
+            requireMatchingTrackingLevel: shipmentClosed,
             transactionType: "TRANSFER",
             sourceType,
             sourceId: orderId,
@@ -39011,8 +39014,7 @@ async function movePortalShipmentShortagesToInvestigationHold(client, order, shi
         const requiredQuantity = Math.min(allocatedQuantity, Math.max(remainingForLine, 0));
         remainingByLineId.set(lineId, Math.max(remainingForLine - requiredQuantity, 0));
         addAllocationShortageGroup(groups, allocation, {
-            shortageQuantity: allocatedQuantity - requiredQuantity,
-            keepQuantity: requiredQuantity
+            shortageQuantity: allocatedQuantity - requiredQuantity
         });
     }
     return moveAllocationShortageGroupsToInvestigationHold(client, order, groups, {
