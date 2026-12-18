@@ -77,6 +77,14 @@ function auditAccessControlCoverage(source = fs.readFileSync(SERVER_PATH, "utf8"
         "Batch pick-ticket printing must enforce both customer and warehouse access."
     );
 
+    const bulkReleaseSection = routeSection(source, 'app.post("/api/admin/portal-orders/bulk-release"');
+    requireText(
+        "bulk sales-order release requires order-status permission and both scopes",
+        bulkReleaseSection,
+        /requirePermission\(RBAC_PERMISSIONS\.ORDER_STATUS_UPDATE\)[\s\S]*assertAppUserCustomerWarehouseAccess\(pool, req\.appUser, \{ accountName, fulfillmentLocationId: warehouseId \}\)[\s\S]*assertCompanyFeatureEnabled[\s\S]*releaseSelectedDraftSalesOrders/,
+        "Bulk sales-order release must authorize order status, company, warehouse and feature access before releasing."
+    );
+
     const documentSection = routeSection(source, "app.get(\"/api/admin/portal-order-documents/:id\"");
     requireText(
         "order document preview and download enforce both scopes",

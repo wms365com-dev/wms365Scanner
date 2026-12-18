@@ -110,18 +110,22 @@ test("PDF pick ticket gives Ship To a clear section break and wraps long address
     ]);
 });
 
+function orderEditorPrintHandler() {
+    const start = desktop.indexOf("async function printCurrentWarehouseSalesOrderDocument(");
+    const end = desktop.indexOf("\n        }", start);
+    assert.ok(start >= 0 && end > start);
+    return desktop.slice(start, end + "\n        }".length);
+}
+
 test("the order-editor print button reloads the current order before printing", () => {
-    const handler = desktop.split("async function printCurrentWarehouseSalesOrderDocument(")[1]
-        .split("function getSelectedBatchPickTicketOrderIds(")[0];
+    const handler = orderEditorPrintHandler();
     assert.match(handler, /await requestPortalOrderDetail\(order\.id\)/);
     assert.match(handler, /await printPortalOrderDocument\(currentOrder,/);
     assert.match(handler, /\["DRAFT", "CANCELLED", "ARCHIVED"\]\.includes\(currentOrder\.status\)/);
 });
 
 test("the order-editor print action passes fresh order details to the pick-ticket view", async () => {
-    const source = "async function printCurrentWarehouseSalesOrderDocument(" + desktop
-        .split("async function printCurrentWarehouseSalesOrderDocument(")[1]
-        .split("function getSelectedBatchPickTicketOrderIds(")[0];
+    const source = orderEditorPrintHandler();
     const calls = [];
     const current = { id: "1075", status: "RELEASED", lines: [{ sku: "S164", upc: "19421905946343.0" }] };
     const reservedWindow = { closed: false };

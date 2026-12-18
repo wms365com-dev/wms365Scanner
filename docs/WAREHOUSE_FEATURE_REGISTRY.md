@@ -281,6 +281,7 @@ How to use:
 - Standard non-parcel processing commitment: minimum 4 business days for every customer, using the selected warehouse's weekend and holiday calendar.
 - Related touchpoints:
   - warehouse sales order entry
+  - warehouse Bulk Release for selected drafts in one company and warehouse, with full physical allocation and per-order skipped reasons
   - customer sales order draft/release
   - guided customer order entry: Order Setup, Items, Ship To, and Documents
   - account-scoped saved ship-to address selection

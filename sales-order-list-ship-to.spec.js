@@ -47,6 +47,8 @@ const renderOrderList = Function("order", "shippedOnly", `
     "use strict";
     const ui = { portalOrdersList: {} };
     const isShippedOrdersSection = () => shippedOnly;
+    const currentAppUser = null;
+    const norm = (value) => String(value || "").trim().toUpperCase();
     const getFilteredPortalOrders = () => [order];
     const sortPortalOrdersForView = (orders) => orders;
     const renderPortalOrderSummary = () => {};
@@ -63,6 +65,8 @@ const renderOrderList = Function("order", "shippedOnly", `
     const formatTrackedQuantity = String;
     const esc = String, attr = String, num = String;
     ${extractFunction(warehouse, "dashboardDateKey")}
+    ${extractFunction(warehouse, "getBulkSalesOrderReleaseScope")}
+    ${extractFunction(warehouse, "renderBulkSalesOrderReleaseResult")}
     ${extractFunction(warehouse, "renderPortalOrdersList")}
     renderPortalOrdersList();
     return ui.portalOrdersList.innerHTML;

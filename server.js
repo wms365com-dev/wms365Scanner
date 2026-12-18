@@ -5703,6 +5703,18 @@ app.put("/api/admin/portal-orders/:id", async (req, res, next) => {
     }
 });
 
+app.post("/api/admin/portal-orders/bulk-release", requirePermission(RBAC_PERMISSIONS.ORDER_STATUS_UPDATE), async (req, res, next) => {
+    try {
+        const { accountName, warehouseId, orderIds } = normalizeBulkSalesOrderRelease(req.body);
+        await assertAppUserCustomerWarehouseAccess(pool, req.appUser, { accountName, fulfillmentLocationId: warehouseId });
+        await assertCompanyFeatureEnabled(pool, accountName, COMPANY_FEATURE_KEYS.ORDER_ENTRY);
+        const result = await releaseSelectedDraftSalesOrders(req.appUser, { accountName, warehouseId, orderIds });
+        res.json(result);
+    } catch (error) {
+        next(error);
+    }
+});
+
 app.post("/api/admin/portal-orders/:id/release", async (req, res, next) => {
     try {
         const orderId = toPositiveInt(req.params.id);
@@ -23201,7 +23213,7 @@ function resolvePortalAllocationReservationScopeIds({
     return [...new Set(candidateIds.map(toPositiveInt).filter((id) => id > 0))];
 }
 
-async function allocatePortalOrderInventory(client, order, { allowSplitFulfillment = false } = {}) {
+async function allocatePortalOrderInventory(client, order, { allowSplitFulfillment = false, physicalWarehouseId = null } = {}) {
     const normalizedAccount = normalizeText(order.accountName);
     const lineIds = order.lines.map((line) => Number(line.id) || 0).filter((value) => value > 0);
     if (!lineIds.length) {
@@ -23216,14 +23228,18 @@ async function allocatePortalOrderInventory(client, order, { allowSplitFulfillme
         || fulfillmentLocation?.id
         || order.fulfillmentLocationId
     ) || null;
-    const temporaryOversellPolicies = await getActiveTemporarySkuOversellPolicies(client, {
+    const physicalWarehouseCode = physicalWarehouseId ? getFulfillmentLocationCodeForWarehouseRule(fulfillmentLocation) : "";
+    if (physicalWarehouseId && (!physicalWarehouseCode || fulfillmentLocationId !== physicalWarehouseId)) {
+        throw httpError(409, "The draft is no longer assigned to the selected warehouse.");
+    }
+    const temporaryOversellPolicies = physicalWarehouseId ? new Map() : await getActiveTemporarySkuOversellPolicies(client, {
         accountName: normalizedAccount,
         skus,
         fulfillmentLocationId,
         excludeOrderId: order.id
     });
     const warehouseLocationPrefix = await getWarehouseLocationFilterPrefix(client, normalizedAccount, fulfillmentLocation, { direction: "OUTBOUND" });
-    const portalInventoryPoolSources = fulfillmentLocationId
+    const portalInventoryPoolSources = fulfillmentLocationId && !physicalWarehouseId
         ? await getPortalInventoryPoolSources(client, normalizedAccount, fulfillmentLocationId)
         : [];
     const portalInventoryPoolEnabled = portalInventoryPoolSources.some((source) => source.requires_internal_transfer === true);
@@ -23244,7 +23260,18 @@ async function allocatePortalOrderInventory(client, order, { allowSplitFulfillme
         : "";
     const inventoryParams = [normalizedAccount, skus, [...NON_PICKABLE_LOCATION_TYPES]];
     const warehouseLocationCode = warehouseLocationPrefix ? warehouseLocationPrefix.slice(0, -1) : "";
-    const warehouseLocationSql = portalInventoryPoolEnabled && !allowSplitFulfillment
+    const warehouseLocationSql = physicalWarehouseId
+        ? `and (bl.fulfillment_location_id = $4 or (
+                    bl.fulfillment_location_id is null and (
+                        upper(i.location) = $5 or left(upper(i.location), length($5) + 1) = $5 || '-'
+                    )
+                ))
+                and coalesce(bl.account_name, '') in ('', $1)
+                and (
+                    nullif(btrim(i.expiration_date), '') is null
+                    or i.expiration_date >= current_date::text
+                )`
+        : portalInventoryPoolEnabled && !allowSplitFulfillment
         ? `and exists (
                 select 1
                 from fulfillment_locations allocation_fl
@@ -23271,7 +23298,9 @@ async function allocatePortalOrderInventory(client, order, { allowSplitFulfillme
                   )
             )`
             : "";
-    if (portalInventoryPoolEnabled && !allowSplitFulfillment) {
+    if (physicalWarehouseId) {
+        inventoryParams.push(physicalWarehouseId, physicalWarehouseCode);
+    } else if (portalInventoryPoolEnabled && !allowSplitFulfillment) {
         inventoryParams.push(portalInventoryPoolSourceIds);
     } else if (warehouseLocationPrefix && !allowSplitFulfillment) {
         inventoryParams.push(warehouseLocationCode, `${warehouseLocationPrefix}%`);
@@ -23364,6 +23393,19 @@ async function allocatePortalOrderInventory(client, order, { allowSplitFulfillme
     const requestedBySku = new Map(requestedReservations.rows.map((row) => [normalizeText(row.sku), Number(row.requested_quantity) || 0]));
     const allocatedBySku = new Map(allocatedReservations.rows.map((row) => [normalizeText(row.sku), Number(row.allocated_quantity) || 0]));
     const allocatedByInventoryLineMap = new Map(allocatedByInventoryLine.rows.map((row) => [String(row.inventory_line_id), Number(row.allocated_quantity) || 0]));
+    if (physicalWarehouseId && inventoryResult.rows.length) {
+        const commitments = await client.query(
+            `select a.inventory_line_id, sum(a.allocated_quantity)::integer as reserved
+             from portal_kitting_allocations a join portal_kitting_requests k on k.id = a.kitting_request_id
+             where a.inventory_line_id = any($1::bigint[]) and k.status in ('SUBMITTED', 'IN_PROGRESS')
+             group by a.inventory_line_id`,
+            [inventoryResult.rows.map((row) => row.id)]
+        );
+        for (const row of commitments.rows) {
+            const key = String(row.inventory_line_id);
+            allocatedByInventoryLineMap.set(key, (allocatedByInventoryLineMap.get(key) || 0) + Number(row.reserved));
+        }
+    }
     const inventoryBySku = new Map();
 
     inventoryResult.rows.forEach((row) => {
@@ -23524,7 +23566,8 @@ async function releasePortalOrderForAccount(
         rushExempt = false,
         rushExemptNote = "",
         splitFulfillmentApproved = false,
-        splitFulfillmentApprovedBy = ""
+        splitFulfillmentApprovedBy = "",
+        physicalWarehouseId = null
     } = {}
 ) {
     const normalizedAccount = normalizeText(accountName);
@@ -23601,7 +23644,8 @@ async function releasePortalOrderForAccount(
     }
 
     await allocatePortalOrderInventory(client, order, {
-        allowSplitFulfillment: splitFulfillmentApproved === true
+        allowSplitFulfillment: splitFulfillmentApproved === true,
+        physicalWarehouseId
     });
 
     order = await getPortalOrderById(client, orderId, normalizedAccount, downloadPathPrefix);
@@ -23663,6 +23707,102 @@ async function releasePortalOrderForAccount(
     );
     await syncWarehouseTasksForOrder(client, releasedOrder);
     return releasedOrder;
+}
+
+function normalizeBulkSalesOrderRelease(input = {}) {
+    const positiveInteger = (value) => (
+        (typeof value === "number" || (typeof value === "string" && /^\d+$/.test(value)))
+        && Number.isSafeInteger(Number(value)) && Number(value) > 0 ? Number(value) : null
+    );
+    const warehouseId = positiveInteger(input?.warehouseId);
+    const accountName = typeof input?.accountName === "string" ? normalizeText(input.accountName) : "";
+    if (!accountName || !warehouseId) throw httpError(400, "Select a company and warehouse before releasing drafts.");
+    if (!Array.isArray(input?.orderIds) || !input.orderIds.length || input.orderIds.length > 100) {
+        throw httpError(400, "Select between 1 and 100 draft sales orders.");
+    }
+    const orderIds = input.orderIds.map(positiveInteger);
+    if (orderIds.some((id) => !id)) throw httpError(400, "The draft selection contains an invalid order ID.");
+    return { accountName, warehouseId, orderIds: [...new Set(orderIds)] };
+}
+
+async function releaseSelectedDraftSalesOrders(appUser, { accountName, warehouseId, orderIds }) {
+    const scope = [orderIds, accountName, warehouseId];
+    const eligible = await pool.query(
+        `select o.id, o.order_code from portal_orders o
+         join fulfillment_locations f on f.id = o.fulfillment_location_id and f.is_active
+         join company_fulfillment_locations c on c.fulfillment_location_id = f.id
+             and c.account_name = o.account_name and c.allow_outbound
+         where o.id = any($1::bigint[]) and o.account_name = $2 and o.fulfillment_location_id = $3
+         order by o.created_at, o.id`,
+        scope
+    );
+    if (eligible.rowCount !== orderIds.length) {
+        throw httpError(403, "The selection contains orders outside the selected company or warehouse.");
+    }
+    const released = [];
+    const skipped = [];
+    const actor = appUser?.full_name || appUser?.email || "Warehouse";
+    for (const [index, selected] of eligible.rows.entries()) {
+        const orderCode = selected.order_code || makePortalOrderCode(selected.id);
+        try {
+            await withTransaction(async (client) => {
+                const locked = await client.query(
+                    `select o.status from portal_orders o where o.id = $1 and o.account_name = $2
+                     and o.fulfillment_location_id = $3
+                     and exists (
+                         select 1 from company_fulfillment_locations c
+                         join fulfillment_locations f on f.id = c.fulfillment_location_id and f.is_active
+                         where c.account_name = o.account_name and c.fulfillment_location_id = $3 and c.allow_outbound
+                     )
+                     for update of o`,
+                    [selected.id, accountName, warehouseId]
+                );
+                if (locked.rows[0]?.status !== "DRAFT") throw httpError(409, "Order is no longer a draft in this warehouse.");
+                await assertAppUserCustomerWarehouseAccess(client, appUser, { accountName, orderId: selected.id });
+                await assertCompanyFeatureEnabled(client, accountName, COMPANY_FEATURE_KEYS.ORDER_ENTRY);
+                const draft = await getPortalOrderById(client, selected.id, accountName);
+                assertPortalShipToAddressCanRelease(draft, { addressValidationRequired: false });
+                if (!draft.lines.length || draft.lines.some((line) => !(Number(line.quantity) > 0))) {
+                    throw httpError(400, "Order needs positive quantities on all lines.");
+                }
+                const order = await releasePortalOrderForAccount(client, accountName, selected.id, {
+                    physicalWarehouseId: warehouseId,
+                    rushExempt: true,
+                    rushExemptNote: "Standard processing selected for warehouse bulk release.",
+                    activityTitlePrefix: "warehouse bulk",
+                    activityActor: actor
+                });
+                const invalid = await client.query(
+                    `select 1 from portal_order_lines l
+                     left join portal_order_allocations a on a.order_line_id = l.id and a.order_id = l.order_id
+                     where l.order_id = $1
+                     group by l.id, l.requested_quantity
+                     having coalesce(sum(a.allocated_quantity), 0) <> l.requested_quantity
+                         or bool_or(a.inventory_line_id is null or a.is_oversell)
+                     union all
+                     select 1 from warehouse_shipments
+                     where order_id = $1 and status <> 'CANCELLED'
+                       and (fulfillment_location_id is distinct from $2::bigint or account_name is distinct from $3)
+                     limit 1`, [selected.id, warehouseId, accountName]
+                );
+                if (invalid.rowCount || order.status !== "RELEASED" || toPositiveInt(order.fulfillmentLocationId) !== warehouseId) {
+                    throw httpError(409, "A full physical allocation in this warehouse could not be verified.");
+                }
+            }, { maxAttempts: 1 });
+            released.push({ orderCode });
+        } catch (error) {
+            if ([400, 409].includes(error.statusCode)) {
+                skipped.push({ orderCode, reason: error.message });
+                continue;
+            }
+            skipped.push({ orderCode, reason: "Release could not be confirmed. Refresh before retrying." });
+            for (const pending of eligible.rows.slice(index + 1)) {
+                skipped.push({ orderCode: pending.order_code || makePortalOrderCode(pending.id), reason: "Not attempted because the batch was interrupted." });
+            }
+            break;
+        }
+    }
+    return { released, skipped };
 }
 
 async function releasePortalOrder(client, accessRow, orderId, releaseOptions = {}) {
