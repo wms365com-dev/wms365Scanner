@@ -15,13 +15,14 @@ function section(source, from, to) {
     return source.slice(start, end);
 }
 
-function fixture({ selected = true, reject = false, openId = "17", switchDuringRead = false } = {}) {
+function fixture({ selected = true, reject = false, openId = "17", switchDuringRead = false, status = "DRAFT" } = {}) {
     const request = [];
     const messages = [];
     const input = { files: selected ? [{ name: "TEST-Paperwork.pdf" }] : [], value: "selected" };
     const list = { innerHTML: "previous" };
     const picker = {
         isConnected: true,
+        dataset: { paperworkStatus: status },
         querySelector: (selector) => selector.endsWith("input]") ? input : { value: "SHIPMENT_PACKING_SLIP" }
     };
     const button = {
@@ -53,21 +54,37 @@ function fixture({ selected = true, reject = false, openId = "17", switchDuringR
     return { invoke: () => context.uploadWarehouseInboundPaperwork(button), request, messages, input, list, context };
 }
 
-test("saved warehouse drafts expose categorized paperwork without removing Submit PO", () => {
+test("active warehouse POs expose categorized paperwork without removing Submit PO", () => {
     const workflow = section(desktop, "function renderWarehouseInboundWorkflow", "function collectWarehouseInboundReceivingPayload");
-    assert.match(workflow, /inbound\.status === "DRAFT" \? \x60\s*<div[^>]*data-warehouse-inbound-paperwork/);
+    const panel = { dataset: {}, classList: { add() {}, remove() {} }, innerHTML: "" };
+    const identity = (value) => value;
+    const context = vm.createContext({
+        ui: { warehouseInboundWorkflowPanel: panel },
+        inboundStatusPillClass: identity, getInboundReceivingStageLocation: () => "",
+        getInboundDirectPutawayBins: () => [], renderWarehouseDocumentActions: () => "",
+        inboundStatusDisplayLabel: identity, attr: identity, esc: identity
+    });
+    vm.runInContext(workflow, context);
+    for (const status of ["DRAFT", "SUBMITTED", "ARRIVED", "RECEIVED", "RECEIVED_PENDING_PUTAWAY", "PARTIALLY_PUTAWAY", "PUTAWAY_COMPLETE"]) {
+        context.renderWarehouseInboundWorkflow({ id: 17, status, lines: [] });
+        assert.ok(panel.innerHTML.includes(`data-paperwork-status="${status}"`), status);
+    }
+    for (const status of ["CANCELLED", "UNKNOWN"]) {
+        context.renderWarehouseInboundWorkflow({ id: 17, status, lines: [] });
+        assert.ok(!panel.innerHTML.includes("data-warehouse-inbound-paperwork"), status);
+    }
     assert.match(workflow, /value="SHIPMENT_PACKING_SLIP"/);
     assert.match(workflow, /value="SHIPMENT_BOL"/);
     assert.match(workflow, /data-next-status="SUBMITTED">Submit PO/);
     assert.match(desktop, /warehouseInboundWorkflowPanel\?\.addEventListener\("click", onPortalInboundsListClick\)/);
 });
 
-test("paperwork posts only the open draft and refreshes documents without replacing the unsaved form", async () => {
-    const f = fixture();
+test("paperwork pins the open PO's status and refreshes documents without replacing the unsaved form", async () => {
+    const f = fixture({ status: "RECEIVED" });
     await f.invoke();
     assert.deepEqual(f.request.map(({ url, method }) => [url, method]), [["/api/admin/portal-inbounds/17/documents", "POST"]]);
     const [sent] = f.request;
-    assert.equal(sent.payload.draftPaperworkOnly, true);
+    assert.equal(sent.payload.paperworkExpectedStatus, "RECEIVED");
     assert.equal(sent.payload.documents[0].documentCategory, "SHIPMENT_PACKING_SLIP");
     assert.equal(f.list.innerHTML, "TEST-Paperwork.pdf");
     assert.equal(f.input.value, "");
@@ -76,7 +93,7 @@ test("paperwork posts only the open draft and refreshes documents without replac
 });
 
 test("no selection, another draft, and navigation during file reading do not upload", async () => {
-    for (const settings of [{ selected: false }, { openId: "18" }, { switchDuringRead: true }]) {
+    for (const settings of [{ selected: false }, { openId: "18" }, { switchDuringRead: true }, { status: "" }]) {
         const f = fixture(settings);
         await f.invoke();
         assert.equal(f.request.length, 0);
@@ -101,11 +118,42 @@ test("warehouse upload and download retain server tenant, role and warehouse sco
     assert.match(download, /assertAppUserCompanyAccess[\s\S]+assertAppUserFulfillmentLocationAccess[\s\S]+sendSafeUploadedDocument/);
 });
 
-test("desktop paperwork locks the scoped draft and checks types before insertion; mobile path and submit gate stay intact", () => {
+test("desktop paperwork locks the scoped PO and checks types before insertion; mobile path and submit gate stay intact", () => {
     const upload = section(server, "async function savePortalInboundDocumentsForAccount", "async function savePortalInboundDocuments(");
     assert.match(upload, /draftPaperworkOnly = false/);
-    assert.match(upload, /if \(draftPaperworkOnly\)[\s\S]+id = \$1 and account_name = \$2 for update[\s\S]+locked\.status !== "DRAFT"[\s\S]+httpError\(409/);
-    assert.match(upload, /draftPaperworkOnly\s*\?\s*readPortalInboundReceivingDocuments\(rawPayload\)\s*:\s*sanitizePortalOrderDocumentsInput[\s\S]+insertPortalInboundDocuments/);
+    assert.match(upload, /if \(warehousePaperwork\)[\s\S]+id = \$1 and account_name = \$2 for update[\s\S]+draftPaperworkOnly && locked\.status !== "DRAFT"[\s\S]+locked\.status !== paperworkExpectedStatus/);
+    assert.match(upload, /warehousePaperwork\s*\?\s*readPortalInboundReceivingDocuments\(rawPayload\)\s*:\s*sanitizePortalOrderDocumentsInput[\s\S]+insertPortalInboundDocuments/);
     assert.match(server, /if \(!current\.documents\?\.some\([\s\S]{1,400}Attach at least one BOL or packing slip before submitting this inbound/);
     assert.match(desktop, /async function uploadMobileInboundDocuments[\s\S]{1,500}JSON\.stringify\(\{ documents \}\)/);
+});
+
+test("warehouse paperwork rejects cancelled, stale and invalid categories without inserting anything", async () => {
+    const upload = section(server, "async function savePortalInboundDocumentsForAccount", "async function savePortalInboundDocuments(");
+    const readDocuments = section(server, "function readPortalInboundReceivingDocuments", "async function savePortalInbound(");
+    const inbound = { id: 17, accountName: "TEST-ACCOUNT", status: "SUBMITTED", inboundCode: "TEST-PO" };
+    const inserts = [];
+    const context = vm.createContext({
+        PORTAL_INBOUND_STATUS_VALUES: ["DRAFT", "SUBMITTED", "RECEIVED", "CANCELLED"],
+        PORTAL_ORDER_DOCUMENT_CATEGORIES: { SHIPMENT_BOL: "SHIPMENT_BOL", SHIPMENT_PACKING_SLIP: "SHIPMENT_PACKING_SLIP" },
+        normalizeText: (value) => value,
+        httpError: (statusCode, message) => Object.assign(new Error(message), { statusCode }),
+        getPortalInboundById: async () => inbound,
+        sanitizePortalOrderDocumentsInput: (value) => value,
+        formatCount: String,
+        insertPortalInboundDocuments: async (_client, _id, documents) => inserts.push(...documents),
+        insertActivity: async () => {}
+    });
+    vm.runInContext(readDocuments + "\n" + upload, context);
+    const client = { query: async () => ({ rows: [{ status: inbound.status }] }) };
+    const save = (status, documentCategory) => context.savePortalInboundDocumentsForAccount(
+        client, inbound.accountName, inbound.id, { documents: [{ documentCategory }] }, { paperworkExpectedStatus: status }
+    );
+    await assert.rejects(save("CANCELLED", "SHIPMENT_BOL"), { statusCode: 400 });
+    await assert.rejects(save("DRAFT", "SHIPMENT_BOL"), { statusCode: 409 });
+    await assert.rejects(save("SUBMITTED", "GENERAL"), { statusCode: 400 });
+    assert.deepEqual(inserts, []);
+    await save("SUBMITTED", "SHIPMENT_BOL");
+    inbound.status = "RECEIVED";
+    await save("RECEIVED", "SHIPMENT_PACKING_SLIP");
+    assert.deepEqual(inserts.map((document) => document.documentCategory), ["SHIPMENT_BOL", "SHIPMENT_PACKING_SLIP"]);
 });

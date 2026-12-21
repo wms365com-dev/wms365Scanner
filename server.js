@@ -5991,7 +5991,9 @@ app.post("/api/admin/portal-inbounds/:id/documents", requireMobileWorkerAction()
                 downloadPathPrefix: "/api/admin/portal-inbound-documents",
                 activityActor: actor,
                 uploadedBy: actor,
-                draftPaperworkOnly: req.body?.draftPaperworkOnly === true
+                draftPaperworkOnly: req.body?.draftPaperworkOnly === true,
+                paperworkExpectedStatus: Object.hasOwn(req.body || {}, "paperworkExpectedStatus")
+                    ? req.body.paperworkExpectedStatus : undefined
             });
         });
         res.json({ success: true, inbound });
@@ -36175,17 +36177,26 @@ async function savePortalInboundDocumentsForAccount(
         downloadPathPrefix = "/api/admin/portal-inbound-documents",
         activityActor = "",
         uploadedBy = "",
-        draftPaperworkOnly = false
+        draftPaperworkOnly = false,
+        paperworkExpectedStatus
     } = {}
 ) {
     const normalizedAccount = normalizeText(accountName);
-    if (draftPaperworkOnly) {
+    const warehousePaperwork = draftPaperworkOnly || paperworkExpectedStatus !== undefined;
+    if (warehousePaperwork) {
+        if (paperworkExpectedStatus !== undefined
+            && (paperworkExpectedStatus === "CANCELLED" || !PORTAL_INBOUND_STATUS_VALUES.includes(paperworkExpectedStatus))) {
+            throw httpError(400, "Choose an active purchase order before uploading paperwork.");
+        }
         const { rows: [locked] } = await client.query(
             "select status from portal_inbounds where id = $1 and account_name = $2 for update",
             [inboundId, normalizedAccount]
         );
         if (!locked) throw httpError(404, "That purchase order could not be found.");
-        if (locked.status !== "DRAFT") throw httpError(409, "Only draft purchase orders can use this paperwork upload.");
+        if (draftPaperworkOnly && locked.status !== "DRAFT") throw httpError(409, "Only draft purchase orders can use this paperwork upload.");
+        if (paperworkExpectedStatus !== undefined && locked.status !== paperworkExpectedStatus) {
+            throw httpError(409, "This purchase order changed status. Reopen it before uploading paperwork.");
+        }
     }
     const inbound = await getPortalInboundById(client, inboundId, downloadPathPrefix);
     if (!inbound || normalizeText(inbound.accountName) !== normalizedAccount) {
@@ -36195,7 +36206,7 @@ async function savePortalInboundDocumentsForAccount(
         throw httpError(400, "Cancelled purchase orders cannot receive new documents.");
     }
 
-    const documents = draftPaperworkOnly
+    const documents = warehousePaperwork
         ? readPortalInboundReceivingDocuments(rawPayload)
         : sanitizePortalOrderDocumentsInput(Array.isArray(rawPayload?.documents) ? rawPayload.documents : []);
     if (!documents.length) {

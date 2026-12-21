@@ -25369,8 +25369,8 @@
                     <div data-warehouse-inbound-document-list>
                         ${renderWarehouseDocumentActions(inbound.documents, "No purchase order documents uploaded yet.")}
                     </div>
-                    ${inbound.status === "DRAFT" ? `
-                        <div class="button-row" data-warehouse-inbound-paperwork>
+                    ${(inbound.status === "DRAFT" || isSubmitted || isArrived || isReceived) ? `
+                        <div class="button-row" data-warehouse-inbound-paperwork data-paperwork-status="${attr(inbound.status)}">
                             <label>Document type
                                 <select data-warehouse-inbound-document-type>
                                     <option value="SHIPMENT_PACKING_SLIP">Packing Slip</option>
@@ -26332,6 +26332,8 @@
             const picker = button.closest("[data-warehouse-inbound-paperwork]");
             const input = picker?.querySelector("[data-warehouse-inbound-document-input]");
             if (!input || String(editingWarehouseInboundId) !== inboundId || panel?.dataset.receivingInboundId !== inboundId) return;
+            const paperworkExpectedStatus = picker.dataset.paperworkStatus;
+            if (!paperworkExpectedStatus) return;
             const category = picker.querySelector("[data-warehouse-inbound-document-type]")?.value;
             const messageElement = ui.warehouseInboundMessage;
             if (!["SHIPMENT_BOL", "SHIPMENT_PACKING_SLIP"].includes(category) || !input.files?.length) {
@@ -26344,7 +26346,7 @@
                 if (!picker.isConnected || String(editingWarehouseInboundId) !== inboundId) return;
                 const response = await requestJson(`/api/admin/portal-inbounds/${encodeURIComponent(inboundId)}/documents`, {
                     method: "POST",
-                    body: JSON.stringify({ documents, draftPaperworkOnly: true })
+                    body: JSON.stringify({ documents, paperworkExpectedStatus })
                 });
                 const saved = sanitizePortalInboundRecord(response?.inbound);
                 if (String(saved?.id) !== inboundId || !saved.documents?.length) {
