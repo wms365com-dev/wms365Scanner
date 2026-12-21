@@ -9,6 +9,7 @@ const {
     DATABASE_SCHEMA_VERSION,
     applyPendingAdditiveMigrations,
     databaseSchemaContractIsCurrent,
+    ensureShopifyDeliveryNotificationSchema,
     recordDatabaseSchemaVersion
 } = require("./server");
 
@@ -99,22 +100,22 @@ test("rolling startup applies only missing objects and is read-only on repeat", 
         ...["item_kit_components", "idx_item_kit_components_parent", "idx_item_kit_components_component"].map((name) => ({ name }))
     ];
     const pool = fakePool([ready, ready, { rows: [...installed, { name: "portal_inbounds", column_name: "id" }] },
-        { rows: [] }, { rows: [] }, { rows: [] }, currentInboundStatus, trackingReady, trackingReady]);
+        { rows: [] }, { rows: [] }, { rows: [] }, currentInboundStatus, trackingReady, trackingReady, trackingReady, trackingReady]);
     assert.equal(await applyPendingAdditiveMigrations(pool), true);
-    assert.equal(pool.calls.length, 9);
+    assert.equal(pool.calls.length, 11);
     assert.match(pool.calls[3].sql, /^alter table portal_order_documents add column if not exists uploaded_by_portal_access_id bigint$/i);
     assert.match(pool.calls[4].sql, /^alter table portal_inbounds add column if not exists receiving_draft jsonb$/i);
     assert.match(pool.calls[5].sql, /^alter table portal_inbounds add column if not exists delivery_plan jsonb$/i);
     const currentAttachment = { name: "portal_order_documents", column_name: "uploaded_by_portal_access_id" };
     const deliveryPlanOnly = fakePool([ready, ready, { rows: [...installed, currentAttachment, { name: "portal_inbounds", column_name: "receiving_draft" }] },
-        { rows: [] }, currentInboundStatus, trackingReady, trackingReady]);
+        { rows: [] }, currentInboundStatus, trackingReady, trackingReady, trackingReady, trackingReady]);
     assert.equal(await applyPendingAdditiveMigrations(deliveryPlanOnly), true);
     assert.deepEqual(deliveryPlanOnly.calls.filter(({ sql }) => /alter table/i.test(sql)).map(({ sql }) => sql),
         ["alter table portal_inbounds add column if not exists delivery_plan jsonb"]);
     const current = fakePool([ready, ready, { rows: [...installed, currentAttachment, ...["receiving_draft", "delivery_plan"].map((column_name) => ({ name: "portal_inbounds", column_name }))] },
-        currentInboundStatus, trackingReady, trackingReady]);
+        currentInboundStatus, trackingReady, trackingReady, trackingReady, trackingReady]);
     assert.equal(await applyPendingAdditiveMigrations(current), true);
-    assert.equal(current.calls.length, 6);
+    assert.equal(current.calls.length, 8);
     assert.ok(current.calls.every((call) => /^\s*(?:select|with required_tables)\b/i.test(call.sql)));
 });
 
@@ -123,4 +124,33 @@ test("additive fulfillment migration defers fresh databases to the full initiali
     assert.equal(await applyPendingAdditiveMigrations(pool), false);
     assert.equal(pool.calls.length, 2);
     assert.equal(pool.calls.some((call) => /alter table/i.test(call.sql)), false);
+});
+
+test("notification startup waits for its dependency and skips existing schema read-only", async () => {
+    const ready = { rows: [{ tables_ready: true, columns_ready: true }] };
+    const missing = { rows: [{ tables_ready: false, columns_ready: true }] };
+    const fresh = fakePool([missing]);
+    assert.equal(await ensureShopifyDeliveryNotificationSchema(fresh), false);
+    assert.deepEqual(fresh.calls[0].params[0], ["store_integrations"]);
+    const current = fakePool([ready, ready]);
+    assert.equal(await ensureShopifyDeliveryNotificationSchema(current), false);
+    for (const suffix of ["settings", "native_reviews", "review_audit", "outbox"]) {
+        const table = `shopify_delivery_notification_${suffix}`;
+        assert.ok(DATABASE_SCHEMA_REQUIRED_TABLES.includes(table));
+        assert.ok(current.calls[1].params[0].includes(table));
+    }
+    assert.ok(current.calls.every(({ sql }) => /^with required_tables\b/i.test(sql)));
+});
+
+test("missing notification objects apply the additive, default-off migration without enqueueing data", async () => {
+    const pool = fakePool([
+        { rows: [{ tables_ready: true, columns_ready: true }] },
+        { rows: [{ tables_ready: false, columns_ready: true }] },
+        { rows: [] }
+    ]);
+    assert.equal(await ensureShopifyDeliveryNotificationSchema(pool), true);
+    const migration = pool.calls[2].sql;
+    assert.match(migration, /enabled boolean not null default false/i);
+    assert.match(migration, /create table if not exists shopify_delivery_notification_outbox/i);
+    assert.doesNotMatch(migration, /\b(?:insert into|update\s+\w+\s+set|delete from|drop table)\b/i);
 });
