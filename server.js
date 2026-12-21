@@ -258,6 +258,7 @@ const WMS365_SALES_CONTACT_EMAIL = normalizeEmail(readEnv("WMS365_SALES_CONTACT_
 const DEFAULT_WAREHOUSE_BILLING_CONTACT_NAME = normalizeFreeText(readEnv("DEFAULT_WAREHOUSE_BILLING_CONTACT_NAME", "Venkatesh Suresh")) || "Venkatesh Suresh";
 const DEFAULT_WAREHOUSE_BILLING_CONTACT_EMAIL = normalizeEmail(readEnv("DEFAULT_WAREHOUSE_BILLING_CONTACT_EMAIL", "billing@greywolf3pl.com")) || "billing@greywolf3pl.com";
 const WAREHOUSE_BILLING_ACTIVITY_EMAIL_ENABLED = readBooleanEnv("WAREHOUSE_BILLING_ACTIVITY_EMAIL_ENABLED", false);
+const COMPANY_SHIPMENT_BILLING_BCC = "billing@greywolf3pl.com";
 const SMTP_FROM = WMS365_SYSTEM_EMAIL_FROM;
 const SMTP_REPLY_TO = WMS365_SYSTEM_EMAIL_ADDRESS;
 const FORBIDDEN_OUTBOUND_EMAIL_SENDERS = new Set([
@@ -407,7 +408,7 @@ const DATABASE_HEALTH_TIMEOUT_MS = Math.max(1000, Number.parseInt(readEnv("DATAB
 const DATABASE_HEALTH_WATCHDOG_INTERVAL_MS = Math.max(10000, Number.parseInt(readEnv("DATABASE_HEALTH_WATCHDOG_INTERVAL_MS", "30000") || "30000", 10) || 30000);
 const DATABASE_HEALTH_WATCHDOG_FAILURE_LIMIT = Math.max(2, Number.parseInt(readEnv("DATABASE_HEALTH_WATCHDOG_FAILURE_LIMIT", "3") || "3", 10) || 3);
 const DATABASE_INITIALIZATION_LOCK_KEY = "wms365:database-initialization:v1";
-const DATABASE_SCHEMA_VERSION = "2026-12-17-portal-draft-attachment-owner-v1";
+const DATABASE_SCHEMA_VERSION = "2026-12-21-company-shipment-billing-email-v1";
 const PORTAL_INBOUND_STATUS_VALUES = ["DRAFT", "SUBMITTED", "ARRIVED", "RECEIVED",
     "RECEIVED_PENDING_PUTAWAY", "PARTIALLY_PUTAWAY", "PUTAWAY_COMPLETE", "CANCELLED"];
 const PORTAL_INBOUND_STATUS_CHECK = "portal_inbounds_status_check";
@@ -468,6 +469,7 @@ const DATABASE_SCHEMA_REQUIRED_TABLES = Object.freeze([
     "store_order_imports",
     "store_sync_exports",
     "billing_finance_document_sequences",
+    "company_shipment_billing_email_settings",
     "shipment_trackers",
     "shipment_tracking_events",
     ...SHOPIFY_TRACKING_SCHEMA_TABLES
@@ -3183,6 +3185,37 @@ app.post("/api/master-item/update", async (req, res, next) => {
         });
 
         res.json({ success: true, item: updatedItem });
+    } catch (error) {
+        next(error);
+    }
+});
+
+app.get("/api/billing/shipment-email-settings", async (req, res, next) => {
+    try {
+        assertBillingFinanceAccess(req.appUser);
+        const accountName = normalizeText(req.query?.accountName);
+        const company = await requireCompanyShipmentBillingEmailScope(pool, req.appUser, accountName);
+        res.setHeader("Cache-Control", "no-store");
+        res.json(await loadCompanyShipmentBillingEmailSettings(pool, company));
+    } catch (error) {
+        next(error);
+    }
+});
+
+app.put("/api/billing/shipment-email-settings", async (req, res, next) => {
+    try {
+        assertBillingFinanceAccess(req.appUser);
+        const accountName = normalizeText(req.body?.accountName);
+        const { enabled, version } = req.body || {};
+        if (typeof enabled !== "boolean" || !Number.isSafeInteger(version) || version < 0
+            || Object.hasOwn(req.body, "recipient")) {
+            throw httpError(400, "Choose whether to send shipment billing emails and reload the current setting.");
+        }
+        const settings = await withTransaction(async (client) => {
+            const company = await requireCompanyShipmentBillingEmailScope(client, req.appUser, accountName, true);
+            return saveCompanyShipmentBillingEmailSettings(client, company, enabled, version, req.appUser);
+        });
+        res.json(settings);
     } catch (error) {
         next(error);
     }
@@ -9282,6 +9315,7 @@ async function applyPendingAdditiveMigrations(databasePool = pool) {
         left join pg_attribute a on a.attrelid = c.oid and a.attnum > 0 and not a.attisdropped
     `, [
         ["company_fulfillment_locations", "portal_orders", "portal_order_documents", "portal_inbounds", "item_kit_components",
+            "company_shipment_billing_email_settings",
             "idx_item_kit_components_parent", "idx_item_kit_components_component"]
     ]);
     const existing = new Set(rows.map(({ name }) => name));
@@ -9324,6 +9358,7 @@ async function applyPendingAdditiveMigrations(databasePool = pool) {
         await databasePool.query("create index if not exists idx_item_kit_components_component on item_kit_components (account_name, component_sku)");
     }
     if (existing.has("portal_inbounds")) await ensurePortalInboundStatusConstraint(databasePool);
+    if (!existing.has("company_shipment_billing_email_settings")) await ensureCompanyShipmentBillingEmailSettings(databasePool);
     await ensureShopifyTrackingSchema(databasePool);
     return true;
 }
@@ -10239,6 +10274,7 @@ async function initializeDatabase() {
         );
     `);
     await pool.query("create index if not exists idx_company_billing_automation_enabled on company_billing_automation_policies (is_enabled, effective_from)");
+    await ensureCompanyShipmentBillingEmailSettings(pool);
     await pool.query(`
         insert into company_billing_automation_policies (
             account_name, is_enabled, effective_from, notify_on_inbound_received,
@@ -13415,6 +13451,74 @@ async function getResolvedBillingFee(client, accountName, feeCode) {
     };
 }
 
+async function ensureCompanyShipmentBillingEmailSettings(client) {
+    await client.query(`
+        create table if not exists company_shipment_billing_email_settings (
+            account_id bigint primary key references owner_accounts(id) on delete cascade,
+            enabled boolean not null default false,
+            enabled_at timestamptz,
+            version integer not null default 1 check (version > 0),
+            constraint company_shipment_billing_email_activation_check check (enabled = (enabled_at is not null))
+        )
+    `);
+}
+
+async function requireCompanyShipmentBillingEmailScope(client, user, accountName, lock = false) {
+    if (!accountName) throw httpError(400, "Choose a company first.");
+    await assertAppUserCompanyAccess(client, user, accountName);
+    await assertCompanyFeatureEnabled(client, accountName, COMPANY_FEATURE_KEYS.BILLING);
+    const { rows: [company] } = await client.query(
+        `select id, name from owner_accounts where name = $1 and is_active ${lock ? "for update" : ""}`,
+        [accountName]
+    );
+    if (!company) throw httpError(404, "The active company could not be found.");
+    return company;
+}
+
+async function getCompanyShipmentBillingEmailOverride(client, accountName) {
+    const { rows: [setting] } = await client.query(`
+        select s.enabled, s.enabled_at, s.version
+        from company_shipment_billing_email_settings s
+        join owner_accounts a on a.id = s.account_id
+        where a.name = $1 and a.is_active
+    `, [accountName]);
+    return setting || null;
+}
+
+async function loadCompanyShipmentBillingEmailSettings(client, company) {
+    const setting = await getCompanyShipmentBillingEmailOverride(client, company.name);
+    return {
+        accountName: company.name,
+        enabled: setting?.enabled === true,
+        enabledAt: setting?.enabled_at || null,
+        version: setting?.version || 0,
+        recipient: COMPANY_SHIPMENT_BILLING_BCC
+    };
+}
+
+async function saveCompanyShipmentBillingEmailSettings(client, company, enabled, version, user) {
+    const previous = await loadCompanyShipmentBillingEmailSettings(client, company);
+    if (previous.version !== version) throw httpError(409, "This setting changed. Reload it before saving.");
+    if (previous.enabled === enabled) return previous;
+    await client.query(`
+        insert into company_shipment_billing_email_settings (account_id, enabled, enabled_at)
+        values ($1, $2, case when $2 then clock_timestamp() else null end)
+        on conflict (account_id) do update set
+            enabled = excluded.enabled, enabled_at = excluded.enabled_at,
+            version = company_shipment_billing_email_settings.version + 1
+    `, [company.id, enabled]);
+    await insertActivity(client, "billing", `Changed shipment billing emails for ${company.name}`,
+        `${enabled ? "Enabled for future shipments" : "Disabled"} | ${user?.full_name || user?.email || "Finance"}`);
+    return loadCompanyShipmentBillingEmailSettings(client, company);
+}
+
+function canSendCompanyShipmentBillingEmail(setting, order) {
+    if (!setting?.enabled || normalizeText(order?.status) !== "SHIPPED") return false;
+    const activated = new Date(setting.enabled_at || "").getTime();
+    const shipped = new Date(order.shippedAt || order.shipped_at || "").getTime();
+    return Number.isFinite(activated) && Number.isFinite(shipped) && shipped >= activated;
+}
+
 function mapCompanyBillingAutomationPolicyRow(row) {
     if (!row) return null;
     return {
@@ -14347,14 +14451,20 @@ async function sendWarehouseBillingActivityEmail(activity = {}) {
     const billingEvents = (Array.isArray(activity.billingEvents) ? activity.billingEvents : []).filter((event) => event && Number(event.amount || 0) >= 0);
     const document = activity.document || {};
     const accountName = normalizeText(activity.accountName || document.accountName || billingEvents[0]?.accountName || "");
+    const outbound = normalizeText(activity.activityType) === "ORDER_SHIPPED";
+    const setting = outbound ? await getCompanyShipmentBillingEmailOverride(pool, accountName) : null;
     const policy = await getCompanyBillingAutomationPolicy(pool, accountName);
-    if (!shouldSendWarehouseBillingActivityEmail(policy, activity, billingEvents)) return { emailed: false, reason: "Billing email is not enabled for this company or service date." };
+    const eligible = setting
+        ? normalizeText(document.accountName) === accountName && canSendCompanyShipmentBillingEmail(setting, document)
+        : shouldSendWarehouseBillingActivityEmail(policy, activity, billingEvents);
+    if (!eligible) return { emailed: false, reason: "Billing email is not enabled for this company or service date." };
     const warehouse = await getWarehouseBillingLocationForActivity(pool, activity);
-    const toEmail = normalizeEmail(policy?.billingRecipientEmail || warehouse.billingContactEmail || DEFAULT_WAREHOUSE_BILLING_CONTACT_EMAIL);
+    const toEmail = setting ? COMPANY_SHIPMENT_BILLING_BCC
+        : normalizeEmail(policy?.billingRecipientEmail || warehouse.billingContactEmail || DEFAULT_WAREHOUSE_BILLING_CONTACT_EMAIL);
     if (!toEmail) return { emailed: false, reason: "No warehouse billing email is configured." };
     const sourceRef = normalizeFreeText(activity.sourceRef || document.orderCode || document.inboundCode || billingEvents[0]?.sourceRef || "");
     const serviceDate = getWarehouseBillingActivityServiceDate(activity, billingEvents);
-    const attachments = await getWarehouseBillingActivityBackupAttachments(pool, activity, policy, billingEvents);
+    const attachments = await getWarehouseBillingActivityBackupAttachments(pool, activity, setting ? null : policy, billingEvents);
     const preparedActivity = { ...activity, backupSummary: `${attachments.length} attachment${attachments.length === 1 ? "" : "s"}: billing summary, system document, and all stored transaction documents.` };
     const subject = `${billingEvents.length ? "Billable activity completed" : "Billing rate setup required"} - ${sourceRef || billingActivityLabel(activity.activityType)} - ${accountName || "Customer"}`;
     const deliveryKey = `WAREHOUSE_BILLING:${normalizeText(activity.activityType)}:${accountName}:${sourceRef}:${serviceDate}`.slice(0, 200);
@@ -14399,11 +14509,15 @@ async function getCompanyBillingReconciliationCandidates(client = pool, limit = 
                     coalesce(o.confirmed_ship_date, o.shipped_at::date, o.requested_ship_date, o.created_at::date)::date as service_date,
                     coalesce(o.shipped_at, o.updated_at, o.created_at) as completed_at
                 from portal_orders o
-                join company_billing_automation_policies p on p.account_name = o.account_name
-                where p.is_enabled = true
-                  and p.notify_on_order_shipped = true
-                  and o.status = 'SHIPPED'
-                  and coalesce(o.confirmed_ship_date, o.shipped_at::date, o.requested_ship_date, o.created_at::date) >= p.effective_from
+                left join company_billing_automation_policies p on p.account_name = o.account_name
+                left join owner_accounts a on a.name = o.account_name and a.is_active
+                left join company_shipment_billing_email_settings s on s.account_id = a.id
+                where o.status = 'SHIPPED'
+                  and (
+                      (s.enabled = true and o.shipped_at >= s.enabled_at)
+                      or (s.account_id is null and p.is_enabled = true and p.notify_on_order_shipped = true
+                          and coalesce(o.confirmed_ship_date, o.shipped_at::date, o.requested_ship_date, o.created_at::date) >= p.effective_from)
+                  )
                   and not exists (
                       select 1
                       from email_delivery_log e
@@ -14452,13 +14566,16 @@ async function getCompanyBillingReconciliationCandidates(client = pool, limit = 
 async function processCompanyBillingReconciliationCandidate(candidate) {
     const result = await withTransaction(async (client) => {
         const policy = await getCompanyBillingAutomationPolicy(client, candidate.accountName);
-        if (!policy?.isEnabled) return null;
         if (candidate.activityType === 'ORDER_SHIPPED') {
             const document = await getPortalOrderById(client, candidate.documentId, candidate.accountName);
-            if (!document || normalizeText(document.status) !== 'SHIPPED') return null;
+            if (!document || normalizeText(document.status) !== 'SHIPPED' || normalizeText(document.accountName) !== candidate.accountName) return null;
+            const override = await getCompanyShipmentBillingEmailOverride(client, candidate.accountName);
+            if (override ? !canSendCompanyShipmentBillingEmail(override, document)
+                : !policy?.isEnabled || !shouldSendWarehouseBillingActivityEmail(policy, { ...candidate, document }, [])) return null;
             const billingEvents = await createPortalOrderBillingEvents(client, document);
             return { policy, document, billingEvents };
         }
+        if (!policy?.isEnabled) return null;
         const document = await getPortalInboundById(client, candidate.documentId);
         if (!document || normalizeText(document.accountName) !== candidate.accountName || !RECEIVED_INBOUND_STATUSES.includes(normalizeText(document.status))) return null;
         const billingEvents = await createPortalInboundBillingEvents(client, document, { billingPolicy: policy, phase: "receiving" });
@@ -14477,7 +14594,7 @@ async function processCompanyBillingReconciliationCandidate(candidate) {
 }
 
 async function runCompanyBillingAutomationReconciliation({ limit = 50 } = {}) {
-    if (companyBillingReconciliationSchedulerRunning || !DATABASE_URL || !databaseReady) {
+    if (isSandboxExternalSideEffectsDisabled() || companyBillingReconciliationSchedulerRunning || !DATABASE_URL || !databaseReady) {
         return { processedCount: 0, skippedCount: 0, failedCount: 0 };
     }
     companyBillingReconciliationSchedulerRunning = true;

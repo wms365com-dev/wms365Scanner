@@ -2477,6 +2477,14 @@
             background: #fff;
         }
 
+        #shipmentBillingEmailEnabled {
+            width: 1.125rem;
+            height: 1.125rem;
+            min-width: 1.125rem;
+            min-height: 1.125rem;
+            padding: 0;
+        }
+
         .span-2 { grid-column: 1 / -1; }
 
         .helper {
@@ -10512,6 +10520,20 @@
                         <span class="meta" id="billingRatesMeta">Choose a company</span>
                     </div>
                     <p class="empty" id="billingRatesEmpty">Choose a company to assign warehouse billing rates.</p>
+                    <details id="shipmentBillingEmailDetails" class="hidden">
+                        <summary>Shipment billing email</summary>
+                        <form id="shipmentBillingEmailForm" class="form-grid">
+                            <label class="checkbox-line span-2">
+                                <input type="checkbox" id="shipmentBillingEmailEnabled" disabled>
+                                <span>Send billing backup on future shipments</span>
+                            </label>
+                            <div class="meta span-2" id="shipmentBillingEmailRecipient"></div>
+                            <div class="button-row span-2">
+                                <button type="submit" class="btn secondary" id="shipmentBillingEmailSave" disabled>Save Email Setting</button>
+                            </div>
+                            <div class="status span-2" id="shipmentBillingEmailMessage" aria-live="polite"></div>
+                        </form>
+                    </details>
                     <div class="table-wrap hidden" id="billingRatesWrap">
                         <table class="billing-rate-table">
                             <thead>
@@ -11682,6 +11704,7 @@
         let selectedFinanceInvoiceId = "";
         const financeRateLineDrafts = [];
         const billingRateDrafts = new Map();
+        let shipmentBillingEmailState = null;
         let syncTimer = null;
         // Maintain the human-readable copies alongside this runtime map:
         // - C:\WMS365Scanner\docs\WAREHOUSE_WORKSPACE_TOC.md
@@ -12486,6 +12509,12 @@
             billingRatesEmpty: document.getElementById("billingRatesEmpty"),
             billingRatesWrap: document.getElementById("billingRatesWrap"),
             billingRatesBody: document.getElementById("billingRatesBody"),
+            shipmentBillingEmailDetails: document.getElementById("shipmentBillingEmailDetails"),
+            shipmentBillingEmailForm: document.getElementById("shipmentBillingEmailForm"),
+            shipmentBillingEmailEnabled: document.getElementById("shipmentBillingEmailEnabled"),
+            shipmentBillingEmailRecipient: document.getElementById("shipmentBillingEmailRecipient"),
+            shipmentBillingEmailSave: document.getElementById("shipmentBillingEmailSave"),
+            shipmentBillingEmailMessage: document.getElementById("shipmentBillingEmailMessage"),
             billingManualFeeCode: document.getElementById("billingManualFeeCode"),
             billingManualDate: document.getElementById("billingManualDate"),
             billingManualQuantity: document.getElementById("billingManualQuantity"),
@@ -13708,6 +13737,10 @@
             ui.billingEventFilter.addEventListener("input", renderBilling);
             ui.billingRatesBody.addEventListener("input", onBillingRateDraftChange);
             ui.billingRatesBody.addEventListener("change", onBillingRateDraftChange);
+            ui.shipmentBillingEmailDetails.addEventListener("toggle", () => {
+                if (ui.shipmentBillingEmailDetails.open) void refreshCompanyShipmentBillingEmail(true);
+            });
+            ui.shipmentBillingEmailForm.addEventListener("submit", saveCompanyShipmentBillingEmail);
             ui.billingManualFeeCode.addEventListener("change", syncManualBillingFeeDefaults);
             document.getElementById("saveBillingRatesBtn").addEventListener("click", saveBillingRates);
             document.getElementById("billingManualForm").addEventListener("submit", saveManualBillingEvent);
@@ -21750,6 +21783,7 @@
 
         function renderBilling() {
             const owner = getScopedCompanyValue(ui.billingOwner.value);
+            if (ui.shipmentBillingEmailDetails) void refreshCompanyShipmentBillingEmail();
             if (owner && !companyHasFeature(owner, COMPANY_FEATURE_KEYS.BILLING)) {
                 const featureOff = companyFeatureDisabledMessage(COMPANY_FEATURE_KEYS.BILLING, owner);
                 ui.billingActiveFeeCount.textContent = "0";
@@ -21912,6 +21946,77 @@
                 });
             } catch (error) {
                 showMessage(ui.billingMessage, error.message, "error");
+            }
+        }
+
+        function getShipmentBillingEmailOwner() {
+            const owner = getScopedCompanyValue(ui.billingOwner.value);
+            const role = norm(getCurrentAppUser()?.role || "");
+            return owner && ["SUPER_ADMIN", "ADMIN", "ACCOUNTING", "FINANCE_MANAGER"].includes(role)
+                && companyHasFeature(owner, COMPANY_FEATURE_KEYS.BILLING) ? owner : "";
+        }
+
+        function showCompanyShipmentBillingEmail(settings) {
+            ui.shipmentBillingEmailEnabled.checked = settings?.enabled === true;
+            ui.shipmentBillingEmailEnabled.disabled = !settings;
+            ui.shipmentBillingEmailSave.disabled = !settings;
+            ui.shipmentBillingEmailRecipient.textContent = settings ? `BCC: ${settings.recipient}` : "";
+        }
+
+        async function refreshCompanyShipmentBillingEmail(force = false) {
+            const owner = getShipmentBillingEmailOwner();
+            const details = ui.shipmentBillingEmailDetails;
+            details.classList.toggle("hidden", !owner);
+            if (!owner || !details.open) {
+                shipmentBillingEmailState = null;
+                showCompanyShipmentBillingEmail(null);
+                return;
+            }
+            if (shipmentBillingEmailState?.owner === owner && (!force || shipmentBillingEmailState.saving)) return;
+            const stateForRequest = { owner, settings: null, saving: false };
+            shipmentBillingEmailState = stateForRequest;
+            showCompanyShipmentBillingEmail(null);
+            showMessage(ui.shipmentBillingEmailMessage, "Loading...", "info");
+            try {
+                const settings = await requestJson(`/api/billing/shipment-email-settings?accountName=${encodeURIComponent(owner)}`, { cache: "no-store" });
+                if (shipmentBillingEmailState !== stateForRequest || getShipmentBillingEmailOwner() !== owner) return;
+                if (settings?.accountName !== owner) throw new Error("Company billing email could not be verified.");
+                stateForRequest.settings = settings;
+                showCompanyShipmentBillingEmail(settings);
+                showMessage(ui.shipmentBillingEmailMessage, "", "");
+            } catch (error) {
+                if (shipmentBillingEmailState === stateForRequest && getShipmentBillingEmailOwner() === owner) {
+                    showMessage(ui.shipmentBillingEmailMessage, error.message, "error");
+                }
+            }
+        }
+
+        async function saveCompanyShipmentBillingEmail(event) {
+            event.preventDefault();
+            const owner = getShipmentBillingEmailOwner();
+            const stateForRequest = shipmentBillingEmailState;
+            if (!owner || stateForRequest?.owner !== owner || !stateForRequest.settings || stateForRequest.saving) return;
+            const enabled = ui.shipmentBillingEmailEnabled.checked;
+            stateForRequest.saving = true;
+            ui.shipmentBillingEmailEnabled.disabled = true;
+            ui.shipmentBillingEmailSave.disabled = true;
+            try {
+                const settings = await requestJson("/api/billing/shipment-email-settings", {
+                    method: "PUT",
+                    body: JSON.stringify({ accountName: owner, enabled, version: stateForRequest.settings.version })
+                });
+                if (shipmentBillingEmailState !== stateForRequest || getShipmentBillingEmailOwner() !== owner) return;
+                if (settings?.accountName !== owner) throw new Error("Company billing email could not be verified.");
+                stateForRequest.settings = settings;
+                showCompanyShipmentBillingEmail(settings);
+                showMessage(ui.shipmentBillingEmailMessage, "Shipment billing email setting saved.", "success");
+            } catch (error) {
+                if (shipmentBillingEmailState === stateForRequest && getShipmentBillingEmailOwner() === owner) {
+                    showCompanyShipmentBillingEmail(stateForRequest.settings);
+                    showMessage(ui.shipmentBillingEmailMessage, error.message, "error");
+                }
+            } finally {
+                stateForRequest.saving = false;
             }
         }
 
