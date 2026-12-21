@@ -93,6 +93,14 @@ function auditAccessControlCoverage(source = fs.readFileSync(SERVER_PATH, "utf8"
         "Order documents must enforce both customer and warehouse access before sending content."
     );
 
+    const stagedWeightSection = routeSection(source, 'app.put("/api/admin/portal-orders/:id/staged-actual-weight"');
+    requireText(
+        "staged actual freight weight requires warehouse admin and both scopes",
+        stagedWeightSection,
+        /requireWarehouseAdmin\(\)[\s\S]*assertAppUserCustomerWarehouseAccess\(client, req\.appUser, \{ accountName, orderId \}\)[\s\S]*assertCompanyFeatureEnabled[\s\S]*saveStagedWarehouseShipmentWeight/,
+        "Staged actual weight must authorize warehouse admin, company, warehouse and feature access before saving."
+    );
+
     const shipmentSection = routeSection(source, "app.patch(\"/api/admin/warehouse-shipments/:id\"");
     requireText(
         "warehouse shipment changes enforce both scopes",

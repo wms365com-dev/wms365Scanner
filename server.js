@@ -5822,6 +5822,23 @@ app.post("/api/admin/portal-orders/:id/print-events", async (req, res, next) => 
     }
 });
 
+app.put("/api/admin/portal-orders/:id/staged-actual-weight", requireWarehouseAdmin(), async (req, res, next) => {
+    try {
+        const orderId = toPositiveInt(req.params.id);
+        if (!orderId) throw httpError(400, "A valid order id is required.");
+        const weight = await withTransaction(async (client) => {
+            const accountName = await getPortalOrderAccountNameById(client, orderId);
+            await assertAppUserCustomerWarehouseAccess(client, req.appUser, { accountName, orderId });
+            await assertCompanyFeatureEnabled(client, accountName, COMPANY_FEATURE_KEYS.ORDER_ENTRY);
+            return saveStagedWarehouseShipmentWeight(client, orderId, accountName, req.body || {}, req.appUser);
+        });
+        res.setHeader("Cache-Control", "no-store");
+        res.json({ success: true, weight });
+    } catch (error) {
+        next(error);
+    }
+});
+
 app.post("/api/admin/portal-orders/:id/bill-of-lading/prepare", async (req, res, next) => {
     try {
         const orderId = toPositiveInt(req.params.id);
@@ -32836,6 +32853,58 @@ function resolveShipmentCloseoutWeight(order, shipmentMethod, confirmation) {
     const totalWeight = Number(convertPortalShipmentWeight(confirmation.actualShipmentWeight, confirmation.actualShipmentWeightUom, weightUom).toFixed(3));
     if (totalWeight <= 0) throw httpError(400, "Actual shipment weight is below the supported precision.");
     return { shipmentId: shipment.id, warehouseId, totalWeight, weightUom };
+}
+
+async function saveStagedWarehouseShipmentWeight(client, orderId, accountName, input, appUser) {
+    const shipmentId = toPositiveInt(input.shipmentId);
+    const expectedWeight = input.expectedWeight;
+    const expectedUom = normalizeText(input.expectedUom);
+    if (!shipmentId || !(expectedWeight === null || (Number.isFinite(expectedWeight) && expectedWeight > 0))
+        || !["LB", "KG"].includes(expectedUom)) {
+        throw httpError(400, "Reload the order before saving its actual shipment weight.");
+    }
+    const confirmation = sanitizePortalShippingConfirmationInput({
+        actualShipmentWeight: input.actualShipmentWeight,
+        actualShipmentWeightUom: input.actualShipmentWeightUom
+    });
+    if (confirmation.actualShipmentWeight === null) throw httpError(400, "Enter the actual shipment weight.");
+
+    const { rows: [locked] } = await client.query(
+        "select status, archived_at, shipped_at from portal_orders where id=$1 and account_name=$2 for update",
+        [orderId, accountName]
+    );
+    if (!locked || locked.status !== "STAGED" || locked.archived_at || locked.shipped_at) {
+        throw httpError(409, "Only a staged freight order can save an actual weight here.");
+    }
+    const order = await getPortalOrderById(client, orderId, accountName);
+    const method = normalizePortalShipmentMethod(order.shipmentMethod);
+    const weight = resolveShipmentCloseoutWeight(order, method, confirmation);
+    if (toPositiveInt(weight.shipmentId) !== shipmentId) throw httpError(409, "The warehouse shipment changed. Reload the order.");
+    await assertAppUserFulfillmentLocationAccess(client, appUser, weight.warehouseId);
+    const scope = [shipmentId, orderId, accountName, weight.warehouseId, method];
+    const { rows: [shipment] } = await client.query(
+        `select total_weight, weight_uom from warehouse_shipments
+         where id=$1 and order_id=$2 and account_name=$3 and fulfillment_location_id=$4
+           and shipment_method=$5 and status='STAGED' and shipped_at is null for update`, scope
+    );
+    if (!shipment) throw httpError(409, "The staged freight shipment changed. Reload the order.");
+    const currentWeight = Number(shipment.total_weight) || null;
+    const currentUom = normalizeText(shipment.weight_uom || "LB") === "KG" ? "KG" : "LB";
+    if (currentWeight === weight.totalWeight && currentUom === weight.weightUom) return weight;
+    if (currentWeight !== expectedWeight || (currentWeight !== null && currentUom !== expectedUom)) {
+        throw httpError(409, "Actual shipment weight changed. Reload the order before saving.");
+    }
+    const saved = await client.query(
+        `update warehouse_shipments set total_weight=$6, weight_uom=$7, updated_at=now()
+         where id=$1 and order_id=$2 and account_name=$3 and fulfillment_location_id=$4
+           and shipment_method=$5 and status='STAGED' and shipped_at is null`,
+        [...scope, weight.totalWeight, weight.weightUom]
+    );
+    if (saved.rowCount !== 1) throw httpError(409, "The staged freight shipment changed before the weight was saved.");
+    const actor = appUser?.full_name || appUser?.email || "Warehouse";
+    await insertActivity(client, "shipment", `Saved actual shipment weight for ${order.orderCode || orderId}`,
+        `${accountName} | ${weight.totalWeight} ${weight.weightUom} | ${actor}`);
+    return weight;
 }
 
 async function savePortalShippingConfirmation(client, order, rawConfirmation, appUser = null, { transitionToShipped = false } = {}) {

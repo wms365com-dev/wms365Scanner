@@ -23712,6 +23712,9 @@
             const isFreightShipment = shipmentMethodRequiresFreightProof(shipmentMethod);
             const singleWarehouseShipment = order.warehouseShipments?.length === 1 ? order.warehouseShipments[0] : null;
             const actualWeightUom = norm(singleWarehouseShipment?.weightUom || order.routingWeightUom || "LB") === "KG" ? "KG" : "LB";
+            const canSaveStagedWeight = isFreightShipment && order.status === "STAGED"
+                && singleWarehouseShipment?.status === "STAGED" && !order.warehouseAccessScoped
+                && ["SUPER_ADMIN", "ADMIN", "WAREHOUSE_ADMIN"].includes(norm(currentAppUser?.role));
             const packageVerifications = (order.warehouseShipments || []).map((shipment) => shipment.packageVerification || {});
             const verifiedPackageCount = packageVerifications.reduce((sum, verification) => sum + (verification.status === "VERIFIED" ? Number(verification.count) || 0 : 0), 0);
             const packageVerificationNeedsReview = packageVerifications.some((verification) => verification.status === "REVIEW_REQUIRED");
@@ -23869,6 +23872,10 @@
                     ${packageVerificationMessage ? `<div class="status-banner ${packageVerificationNeedsReview ? "error" : (verifiedPackageCount > 0 ? "success" : "info")}" role="status" style="margin-top:0.8rem;">${esc(packageVerificationMessage)}</div>` : ""}
                     <div class="quick-meta" data-portal-ship-help="${attr(order.id)}">${esc(shippingHelpText)}</div>
                     <div class="quick-row-actions">
+                        ${canSaveStagedWeight ? `<button class="btn secondary" type="button"
+                            data-save-staged-weight="${attr(order.id)}" data-shipment-id="${attr(singleWarehouseShipment.id)}"
+                            data-expected-weight="${attr(singleWarehouseShipment.totalWeight || "")}" data-expected-uom="${attr(actualWeightUom)}"
+                            data-portal-freight-proof-fields="${attr(order.id)}">Save Actual Weight</button>` : ""}
                         <button class="btn ${order.status === "STAGED" ? "" : "secondary"}" type="button" data-portal-ship-confirmation="${attr(order.id)}" data-portal-transition="${attr(order.status === "STAGED" ? "SHIPPED" : "SAVE")}" ${insufficientLines.length ? "disabled" : ""}>${order.status === "STAGED" ? "Mark Shipped" : "Save Shipping Confirmation"}</button>
                     </div>
                 </div>
@@ -27643,6 +27650,51 @@
             return trigger?.closest?.("#warehouseOrderWorkflowPanel") ? ui.warehouseOrderMessage : ui.portalOrdersMessage;
         }
 
+        async function saveStagedWarehouseOrderWeight(button, messageElement) {
+            const { saveStagedWeight: orderId, shipmentId, expectedWeight, expectedUom } = button.dataset;
+            const panel = button.closest(".erp-document-shipping-panel");
+            const input = panel?.querySelector("[data-portal-actual-ship-weight]");
+            const unit = panel?.querySelector("[data-portal-actual-ship-weight-uom]");
+            if (!input?.value || !input.reportValidity() || !unit?.value) {
+                showMessage(messageElement, "Enter a valid actual shipment weight and choose lb or kg.", "error");
+                input?.focus();
+                return;
+            }
+            const submittedWeight = input.value;
+            const submittedUom = unit.value;
+            await runActionWithFeedback({
+                button, messageElement, busyLabel: "Saving...", lockKey: `portal-order-ship-${orderId}`,
+                scopeBusy: true, scopeElement: panel
+            }, async () => {
+                const { weight } = await requestJson(`/api/admin/portal-orders/${orderId}/staged-actual-weight`, {
+                    method: "PUT",
+                    body: JSON.stringify({
+                        shipmentId, expectedWeight: expectedWeight ? Number(expectedWeight) : null, expectedUom,
+                        actualShipmentWeight: submittedWeight, actualShipmentWeightUom: submittedUom
+                    })
+                });
+                if (String(weight?.shipmentId) !== String(shipmentId) || !(Number(weight.totalWeight) > 0)) {
+                    throw new Error("The saved shipment weight could not be confirmed. Reload the order.");
+                }
+                const order = getPortalOrderById(orderId);
+                const current = order?.warehouseShipments?.find((shipment) => String(shipment.id) === String(shipmentId));
+                if (order?.status === "STAGED" && current) {
+                    current.totalWeight = weight.totalWeight;
+                    current.weightUom = weight.weightUom;
+                    portalOrdersCompanyCache.clear();
+                }
+                if (button.isConnected) {
+                    button.dataset.expectedWeight = String(weight.totalWeight);
+                    button.dataset.expectedUom = weight.weightUom;
+                    if (input.value === submittedWeight && unit.value === submittedUom) {
+                        input.value = String(weight.totalWeight);
+                        unit.value = weight.weightUom;
+                    }
+                }
+                showMessage(messageElement, "Actual weight saved. Order is still staged.", "success");
+            });
+        }
+
         function applyPortalOrderUpdate(updatedOrder, successMessage = "", messageElement = ui.portalOrdersMessage) {
             const sanitized = mergePortalOrderRecord(updatedOrder);
             renderPortalOrdersList();
@@ -28838,6 +28890,17 @@
                         applyPortalOrderUpdate(response?.order, `Uploaded ${documents.length} label/document${documents.length === 1 ? "" : "s"} to ${response?.order?.orderCode || orderId}.`, actionMessageElement);
                         queuePortalOrderRefresh();
                     });
+                } catch (error) {
+                    showMessage(actionMessageElement, error.message, "error");
+                }
+                return;
+            }
+
+            const saveStagedWeightButton = event.target.closest("[data-save-staged-weight]");
+            if (saveStagedWeightButton) {
+                event.stopPropagation();
+                try {
+                    await saveStagedWarehouseOrderWeight(saveStagedWeightButton, actionMessageElement);
                 } catch (error) {
                     showMessage(actionMessageElement, error.message, "error");
                 }

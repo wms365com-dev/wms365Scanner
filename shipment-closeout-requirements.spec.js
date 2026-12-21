@@ -80,6 +80,111 @@ test("desktop ship confirmation reads the actual shipment value and sends it onl
     assert.match(warehouseUi, /shippedConfirmationNote: shippingNote,\s*actualShipmentWeight,\s*actualShipmentWeightUom,/);
 });
 
+function stagedWeightFixture(overrides = {}) {
+    const source = fs.readFileSync(path.join(__dirname, "server.js"), "utf8");
+    const start = source.indexOf("async function saveStagedWarehouseShipmentWeight(");
+    const end = source.indexOf("async function savePortalShippingConfirmation(", start);
+    const current = { total_weight: "225", weight_uom: "LB", ...overrides.current };
+    const order = { ...freightWithWeight, shipmentMethod: "LTL_FREIGHT", ...overrides.order };
+    const writes = [], activity = [];
+    const context = {
+        toPositiveInt: Number,
+        normalizeText: (x) => String(x || "").trim().toUpperCase(),
+        normalizePortalShipmentMethod: String,
+        httpError: (statusCode, message) => Object.assign(new Error(message), { statusCode }),
+        sanitizePortalShippingConfirmationInput,
+        resolveShipmentCloseoutWeight,
+        getPortalOrderById: async () => order,
+        assertAppUserFulfillmentLocationAccess: async (_client, _user, warehouse) => {
+            assert.equal(warehouse, 10);
+            if (overrides.denied) throw context.httpError(403, "Wrong warehouse");
+        },
+        insertActivity: async (...args) => { activity.push(args); }
+    };
+    const client = { query: async (sql, params) => {
+        if (sql.startsWith("select status")) return { rows: [{ status: overrides.status || "STAGED" }] };
+        if (sql.startsWith("select total_weight")) return { rows: overrides.missingShipment ? [] : [current] };
+        assert.match(sql, /^update warehouse_shipments set total_weight=\$6, weight_uom=\$7, updated_at=now\(\)/);
+        assert.match(sql, /account_name=\$3 and fulfillment_location_id=\$4[\s\S]*status='STAGED'/);
+        writes.push([...params]);
+        [current.total_weight, current.weight_uom] = params.slice(5);
+        return { rowCount: 1 };
+    } };
+    const fn = vm.runInNewContext(source.slice(start, end) + "\nsaveStagedWarehouseShipmentWeight", context);
+    return {
+        save: (input = {}) => fn(client, 101, order.accountName, {
+            shipmentId: "71", expectedWeight: 225, expectedUom: "LB", actualShipmentWeight: 150, actualShipmentWeightUom: "LB", ...input
+        }, {}), writes, activity, order
+    };
+}
+
+test("save actual freight weight changes only the staged shipment and replay writes no second activity", async () => {
+    const fixture = stagedWeightFixture();
+    const saved = await fixture.save();
+    assert.equal(saved.totalWeight, 150);
+    assert.equal(saved.weightUom, "LB");
+    assert.deepEqual(fixture.writes, [[71, 101, "CODEX PORTAL SYSTEM TEST", 10, "LTL_FREIGHT", 150, "LB"]]);
+    assert.equal(fixture.order.routingTotalWeight, 1000);
+    await fixture.save();
+    assert.equal(fixture.writes.length, 1);
+    assert.equal(fixture.activity.length, 1);
+});
+
+test("staged weight rejects stale weight, mismatched shipment, and denied scope without writing", async () => {
+    for (const [fixture, input, statusCode] of [
+        [stagedWeightFixture(), { expectedWeight: 226 }, 409],
+        [stagedWeightFixture(), { expectedUom: "KG" }, 409],
+        [stagedWeightFixture(), { shipmentId: "72" }, 409],
+        [stagedWeightFixture({ missingShipment: true }), {}, 409],
+        [stagedWeightFixture({ status: "SHIPPED" }), {}, 409],
+        [stagedWeightFixture({ denied: true }), {}, 403],
+        [stagedWeightFixture({ order: { shipmentMethod: "PARCEL" } }), {}, 400],
+        [stagedWeightFixture({ order: { warehouseShipments: [{ id: "71" }, { id: "72" }] } }), {}, 409],
+        [stagedWeightFixture(), { actualShipmentWeight: "", actualShipmentWeightUom: "LB" }, 400],
+        [stagedWeightFixture(), { actualShipmentWeightUom: "OZ" }, 400]
+    ]) {
+        await assert.rejects(fixture.save(input), { statusCode });
+        assert.deepEqual(fixture.writes, []);
+        assert.deepEqual(fixture.activity, []);
+    }
+});
+
+test("Alcona staged weight is stored in kilograms without changing the booked unit", async () => {
+    const fixture = stagedWeightFixture({ order: { accountName: "ALCONA TRADING LTD" }, current: { total_weight: null } });
+    const saved = await fixture.save({ expectedWeight: null, actualShipmentWeight: 1250 });
+    assert.equal(saved.totalWeight, 566.99);
+    assert.equal(saved.weightUom, "KG");
+    assert.equal(fixture.order.routingWeightUom, "LB");
+});
+
+test("desktop staged weight sends only the measured weight, keeps the open form, and refreshes the stale-write baseline", async () => {
+    const source = fs.readFileSync(path.join(__dirname, "index.html"), "utf8");
+    const start = source.indexOf("async function saveStagedWarehouseOrderWeight(");
+    const end = source.indexOf("function applyPortalOrderUpdate(", start);
+    const input = { value: "150", reportValidity: () => true }, unit = { value: "LB" };
+    const shipment = { id: "71", totalWeight: 225, weightUom: "LB" };
+    const button = { dataset: { saveStagedWeight: "101", shipmentId: "71", expectedWeight: "225", expectedUom: "LB" },
+        closest: () => ({ querySelector: (selector) => selector.endsWith("-uom]") ? unit : input }), isConnected: true };
+    const traffic = [];
+    const save = vm.runInNewContext(source.slice(start, end) + "\nsaveStagedWarehouseOrderWeight", {
+        runActionWithFeedback: async (opts, action) => { assert.equal(opts.lockKey, "portal-order-ship-101"); return action(); },
+        requestJson: async (route, options) => {
+            traffic.push({ route, body: JSON.parse(options.body), method: options.method });
+            input.value = "151";
+            return { weight: { shipmentId: "71", totalWeight: 150, weightUom: "LB" } };
+        },
+        getPortalOrderById: () => ({ status: "STAGED", warehouseShipments: [shipment] }),
+        portalOrdersCompanyCache: new Map(), showMessage: () => {}
+    });
+    await save(button, {});
+    assert.deepEqual(traffic, [{ route: "/api/admin/portal-orders/101/staged-actual-weight", method: "PUT",
+        body: { shipmentId: "71", expectedWeight: 225, expectedUom: "LB", actualShipmentWeight: "150", actualShipmentWeightUom: "LB" } }]);
+    assert.equal(input.value, "151");
+    assert.equal(button.dataset.expectedWeight, "150");
+    assert.equal(shipment.totalWeight, 150);
+    assert.match(source, /canSaveStagedWeight = isFreightShipment && order\.status === "STAGED"/);
+});
+
 test("shipment closeout requires BOL, checked packing slip, and load photo", () => {
     assert.throws(
         () => assertPortalShipmentProofRequirements(
