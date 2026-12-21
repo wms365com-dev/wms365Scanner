@@ -407,7 +407,7 @@ const DATABASE_HEALTH_TIMEOUT_MS = Math.max(1000, Number.parseInt(readEnv("DATAB
 const DATABASE_HEALTH_WATCHDOG_INTERVAL_MS = Math.max(10000, Number.parseInt(readEnv("DATABASE_HEALTH_WATCHDOG_INTERVAL_MS", "30000") || "30000", 10) || 30000);
 const DATABASE_HEALTH_WATCHDOG_FAILURE_LIMIT = Math.max(2, Number.parseInt(readEnv("DATABASE_HEALTH_WATCHDOG_FAILURE_LIMIT", "3") || "3", 10) || 3);
 const DATABASE_INITIALIZATION_LOCK_KEY = "wms365:database-initialization:v1";
-const DATABASE_SCHEMA_VERSION = "2026-12-17-portal-draft-attachment-owner-v1";
+const DATABASE_SCHEMA_VERSION = "2026-12-21-shopify-delivery-notification-v1";
 const PORTAL_INBOUND_STATUS_VALUES = ["DRAFT", "SUBMITTED", "ARRIVED", "RECEIVED",
     "RECEIVED_PENDING_PUTAWAY", "PARTIALLY_PUTAWAY", "PUTAWAY_COMPLETE", "CANCELLED"];
 const PORTAL_INBOUND_STATUS_CHECK = "portal_inbounds_status_check";
@@ -435,6 +435,11 @@ const SHOPIFY_TRACKING_SCHEMA_COLUMNS = Object.freeze([
     ["shopify_tracking_outbox", "notifications_enqueued_at"],
     ["shopify_tracking_order_contacts", "shopify_order_number"],
     ["shipment_trackers", "manual_closed_at"]
+]);
+const SHOPIFY_DELIVERY_NOTIFICATION_SCHEMA_OBJECTS = Object.freeze([
+    "shopify_delivery_notification_settings", "shopify_delivery_notification_native_reviews",
+    "shopify_delivery_notification_review_audit", "shopify_delivery_notification_outbox",
+    "shopify_delivery_outbox_pending", "shopify_delivery_outbox_lease", "shopify_delivery_outbox_scope"
 ]);
 const DATABASE_SCHEMA_REQUIRED_TABLES = Object.freeze([
     "inventory_lines",
@@ -470,7 +475,8 @@ const DATABASE_SCHEMA_REQUIRED_TABLES = Object.freeze([
     "billing_finance_document_sequences",
     "shipment_trackers",
     "shipment_tracking_events",
-    ...SHOPIFY_TRACKING_SCHEMA_TABLES
+    ...SHOPIFY_TRACKING_SCHEMA_TABLES,
+    ...SHOPIFY_DELIVERY_NOTIFICATION_SCHEMA_OBJECTS
 ]);
 const DATABASE_SCHEMA_REQUIRED_COLUMNS = Object.freeze([
     ["inventory_transactions", "idempotency_key"],
@@ -9257,6 +9263,15 @@ async function ensureShopifyTrackingSchema(databasePool) {
     return true;
 }
 
+async function ensureShopifyDeliveryNotificationSchema(databasePool) {
+    if (!(await databaseSchemaHasRequiredObjects(databasePool, ["store_integrations"]))) return false;
+    if (await databaseSchemaHasRequiredObjects(databasePool, SHOPIFY_DELIVERY_NOTIFICATION_SCHEMA_OBJECTS)) {
+        return false;
+    }
+    await databasePool.query(fs.readFileSync(path.join(__dirname, "migrations", "20260917_shopify_delivery_notifications.sql"), "utf8"));
+    return true;
+}
+
 async function recordDatabaseSchemaVersion(databasePool = pool) {
     await databasePool.query(`
         create table if not exists wms365_schema_versions (
@@ -9325,6 +9340,7 @@ async function applyPendingAdditiveMigrations(databasePool = pool) {
     }
     if (existing.has("portal_inbounds")) await ensurePortalInboundStatusConstraint(databasePool);
     await ensureShopifyTrackingSchema(databasePool);
+    await ensureShopifyDeliveryNotificationSchema(databasePool);
     return true;
 }
 
@@ -12834,6 +12850,7 @@ async function initializeDatabaseWithRetry() {
             if (!(await databaseSchemaContractIsCurrent(initializationLockClient))) {
                 await initializeDatabase();
                 await ensureShopifyTrackingSchema(initializationLockClient);
+                await ensureShopifyDeliveryNotificationSchema(initializationLockClient);
                 if (!(await databaseSchemaContractIsCurrent(initializationLockClient))) {
                     throw new Error("Database schema contract is incomplete after initialization.");
                 }
@@ -48449,6 +48466,7 @@ module.exports = {
     applyPendingAdditiveMigrations,
     ensurePortalInboundStatusConstraint,
     ensureShopifyTrackingSchema,
+    ensureShopifyDeliveryNotificationSchema,
     getHealteaMonthEndPeriod,
     buildHealteaMonthEndActivity,
     resolvePortalAllocationReservationScopeIds,

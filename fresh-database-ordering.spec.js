@@ -16,7 +16,7 @@ test("health stays unavailable until the complete database schema is initialized
     const source = fs.readFileSync(path.join(__dirname, "server.js"), "utf8");
     assert.match(source, /let databaseSchemaInitialized = false/);
     assert.match(source, /const healthy = databaseSchemaInitialized && databaseReady && probe\.ok && entryRoutesReady/);
-    assert.match(source, /await applyPendingAdditiveMigrations\(initializationLockClient\);[\s\S]*?await initializeDatabase\(\);\s*await ensureShopifyTrackingSchema\(initializationLockClient\);\s*if \(!\(await databaseSchemaContractIsCurrent\(initializationLockClient\)\)\) \{\s*throw new Error/);
+    assert.match(source, /await applyPendingAdditiveMigrations\(initializationLockClient\);[\s\S]*?await initializeDatabase\(\);\s*await ensureShopifyTrackingSchema\(initializationLockClient\);\s*await ensureShopifyDeliveryNotificationSchema\(initializationLockClient\);\s*if \(!\(await databaseSchemaContractIsCurrent\(initializationLockClient\)\)\) \{\s*throw new Error/);
     assert.match(source, /function markDatabaseInitializationComplete[\s\S]*databaseSchemaInitialized = true;\s*databaseReady = true;/);
 });
 
