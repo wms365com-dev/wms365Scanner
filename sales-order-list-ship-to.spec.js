@@ -45,7 +45,8 @@ const sanitizePortalOrderRecord = Function(
 
 const renderOrderList = Function("order", "shippedOnly", `
     "use strict";
-    const ui = { portalOrdersList: {} };
+    const ui = { portalOrdersList: { querySelector: () => null } };
+    let renderedBulkSalesOrderSelectionViewKey = "";
     const isShippedOrdersSection = () => shippedOnly;
     const currentAppUser = null;
     const norm = (value) => String(value || "").trim().toUpperCase();
@@ -67,6 +68,9 @@ const renderOrderList = Function("order", "shippedOnly", `
     ${extractFunction(warehouse, "dashboardDateKey")}
     ${extractFunction(warehouse, "getBulkSalesOrderReleaseScope")}
     ${extractFunction(warehouse, "renderBulkSalesOrderReleaseResult")}
+    ${extractFunction(warehouse, "getBulkSalesOrderSelectionViewKey")}
+    ${extractFunction(warehouse, "getSelectedBulkSalesOrderIds")}
+    ${extractFunction(warehouse, "refreshBulkSalesOrderReleaseSelection")}
     ${extractFunction(warehouse, "renderPortalOrdersList")}
     renderPortalOrdersList();
     return ui.portalOrdersList.innerHTML;

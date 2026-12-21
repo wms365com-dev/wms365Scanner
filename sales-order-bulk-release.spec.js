@@ -131,3 +131,133 @@ test("the Sales Orders list keeps Bulk Release distinct from Batch Print and ren
     assert.match(desktop, /esc\(orderCode\).*esc\(reason\)/);
     assert.match(server, /physicalWarehouseId \? new Map\(\) : await getActiveTemporarySkuOversellPolicies/);
 });
+
+function bulkSelectionFixture() {
+    const { load } = require("cheerio");
+    const order = (id, values = {}) => ({
+        id, orderCode: `TEST-${id}`, status: "DRAFT", accountName: "TEST OWNER",
+        fulfillmentLocationId: "7", lines: [], ...values
+    });
+    const state = { company: "TEST OWNER", warehouse: "7", calls: [], notices: [], duringConfirmation: () => {} };
+    let markup = "", boxes = [], button;
+    const list = {
+        set innerHTML(value) {
+            markup = value;
+            const $ = load(value);
+            boxes = $("[data-bulk-release-draft-order]").toArray().map((el) => ({
+                dataset: { bulkReleaseDraftOrder: $(el).attr("data-bulk-release-draft-order") },
+                checked: $(el).attr("checked") !== undefined
+            }));
+            button = $("[data-release-selected-drafts]").length ? { disabled: true, textContent: "" } : null;
+        },
+        querySelectorAll(selector) {
+            if (selector === "[data-bulk-release-draft-order]:checked") return boxes.filter((box) => box.checked);
+            return boxes;
+        },
+        querySelector(selector) {
+            return selector === "[data-release-selected-drafts]" ? button : null;
+        }
+    };
+    const ui = { portalOrdersList: list, portalOrderSearch: { value: "" }, portalOrderStatusFilter: { value: "" } };
+    const context = {
+        ui, currentAppUser: { id: "101", role: "WAREHOUSE_ADMIN" },
+        portalOrderRecords: [order(1), order(2), order(3, { status: "RELEASED" })],
+        COMPANY_FEATURE_KEYS: { ORDER_ENTRY: "ORDER_ENTRY" }, portalOrderStatusActionsInFlight: new Map(),
+        getActiveCompany: () => state.company, getActiveWarehouseAssignment: () => ({ fulfillmentLocationId: state.warehouse }),
+        getPortalOrderDefaultStatusFilter: () => "", companyHasFeature: () => true, isShippedOrdersSection: () => false,
+        sortPortalOrdersForView: (orders) => orders, getFilteredPortalOrders: () => context.portalOrderRecords,
+        renderPortalOrderSummary: () => {}, updateDesktopFactboxContext: () => {}, isShipmentEmailFailure: () => false,
+        portalOrderIsRush: () => false, formatPortalOrderProcessingLabel: () => "", formatPortalOrderReadyLabel: () => "",
+        formatSalesOrderListShipTo: () => ({}), portalOrderStatusTone: () => "", portalOrderIsFullyAllocated: () => false,
+        renderSalesOrderRelationship: () => "", dashboardDateKey: () => "", formatTrackedQuantity: String,
+        norm: (value) => String(value || "").trim().toUpperCase(), num: String, esc: String, attr: String,
+        confirmWarehouseAction: async () => { state.duringConfirmation(); return true; },
+        runActionWithFeedback: async (_options, action) => action(),
+        requestJson: async (_path, input) => {
+            state.calls.push(JSON.parse(input.body));
+            return { released: [], skipped: [{ orderCode: "TEST-1", reason: "No physical stock" }] };
+        },
+        refreshPortalOrdersList: async () => {},
+        showMessage: (_element, message) => state.notices.push(message),
+        document: {}
+    };
+    const render = desktop.slice(desktop.indexOf("function renderPortalOrdersList("), desktop.indexOf("function nextPortalOrderStatus("));
+    const selection = desktop.slice(desktop.indexOf("function getBulkSalesOrderReleaseScope("), desktop.indexOf("function getSelectedBatchPickTicketOrderIds("));
+    const api = vm.runInNewContext(`let renderedBulkSalesOrderSelectionViewKey = "";
+        let latestBulkSalesOrderRelease = null;
+        ${render}${selection}
+        ({renderPortalOrdersList, getSelectedBulkSalesOrderIds, refreshBulkSalesOrderReleaseSelection, releaseSelectedSalesOrderDrafts})`, context);
+    api.renderPortalOrdersList();
+    return {
+        ...api, context, state, ui, order,
+        select: (...ids) => {
+            for (const box of boxes) box.checked = ids.map(String).includes(box.dataset.bulkReleaseDraftOrder);
+            api.refreshBulkSalesOrderReleaseSelection();
+        },
+        selected: () => [...api.getSelectedBulkSalesOrderIds()], markup: () => markup, button: () => button
+    };
+}
+
+test("Sales Orders refresh preserves checked visible drafts and their action count", () => {
+    const fixture = bulkSelectionFixture();
+    fixture.select(1, 2);
+    fixture.context.portalOrderRecords.reverse();
+    fixture.renderPortalOrdersList();
+    assert.deepEqual(fixture.selected(), ["2", "1"]);
+    assert.equal(fixture.button().textContent, "Release Selected Drafts (2)");
+    assert.equal(fixture.button().disabled, false);
+    assert.match(fixture.markup(), /data-batch-pick-ticket-order="3"/);
+});
+
+test("a removed, non-draft, or no-longer-in-scope order is never restored by a redraw", () => {
+    const fixture = bulkSelectionFixture();
+    fixture.select(1, 2);
+    fixture.context.portalOrderRecords = [fixture.order(1, { status: "RELEASED" }),
+        fixture.order(2, { fulfillmentLocationId: "8" }), fixture.order(4)];
+    fixture.renderPortalOrdersList();
+    assert.deepEqual(fixture.selected(), []);
+    fixture.context.portalOrderRecords = [fixture.order(1), fixture.order(2)];
+    fixture.renderPortalOrdersList();
+    assert.deepEqual(fixture.selected(), []);
+    assert.equal(fixture.button().disabled, true);
+});
+
+test("selections cannot leave the active company, warehouse, filters, or signed-in user", () => {
+    for (const change of [
+        (f) => { f.state.company = "OTHER COMPANY"; },
+        (f) => { f.state.warehouse = "8"; },
+        (f) => { f.ui.portalOrderSearch.value = "test"; },
+        (f) => { f.ui.portalOrderStatusFilter.value = "DRAFT"; },
+        (f) => { f.context.currentAppUser.id = "102"; }
+    ]) {
+        const f = bulkSelectionFixture();
+        f.select(1, 2);
+        change(f);
+        assert.deepEqual(f.selected(), []);
+        f.renderPortalOrdersList();
+        assert.deepEqual(f.selected(), []);
+    }
+});
+
+test("release sends no request if a refresh invalidates a draft during confirmation", async () => {
+    const f = bulkSelectionFixture();
+    f.select(1, 2);
+    f.state.duringConfirmation = () => {
+        f.context.portalOrderRecords = [f.order(1), f.order(2, { status: "RELEASED" })];
+        f.renderPortalOrdersList();
+    };
+    await f.releaseSelectedSalesOrderDrafts(f.button(), {});
+    assert.deepEqual(f.state.calls, []);
+    assert.match(f.state.notices.join(), /selection changed/);
+});
+
+test("a stable redraw during confirmation submits once and clears the attempted drafts", async () => {
+    const f = bulkSelectionFixture();
+    f.select(1, 2);
+    f.state.duringConfirmation = () => f.renderPortalOrdersList();
+    await f.releaseSelectedSalesOrderDrafts(f.button(), {});
+    assert.deepEqual(f.state.calls, [{ accountName: "TEST OWNER", warehouseId: "7", orderIds: ["1", "2"] }]);
+    assert.deepEqual(f.selected(), []);
+    assert.equal(f.button().disabled, true);
+    assert.match(f.markup(), /0 released, 1 skipped/);
+});

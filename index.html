@@ -11636,6 +11636,7 @@
         let salesOrderOpenRequestSerial = 0;
         const portalOrderStatusActionsInFlight = new Map();
         let latestBulkSalesOrderRelease = null;
+        let renderedBulkSalesOrderSelectionViewKey = "";
         let portalOrdersAllCompaniesRequested = false;
         let portalOrdersLoadingTimer = null;
         let portalOrdersLastSyncedAt = "";
@@ -27202,6 +27203,9 @@
             const shippedOnly = isShippedOrdersSection();
             const visibleOrders = sortPortalOrdersForView(getFilteredPortalOrders(), shippedOnly);
             const releaseScope = getBulkSalesOrderReleaseScope();
+            const selectionViewKey = getBulkSalesOrderSelectionViewKey(releaseScope);
+            const selectedDraftIds = new Set(getSelectedBulkSalesOrderIds(selectionViewKey));
+            renderedBulkSalesOrderSelectionViewKey = selectionViewKey;
             const canSelectDraft = (order) => releaseScope && order.status === "DRAFT"
                 && norm(order.accountName) === norm(releaseScope.accountName)
                 && String(order.fulfillmentLocationId || "") === releaseScope.warehouseId;
@@ -27259,7 +27263,7 @@
                 return `
                     <tr data-open-warehouse-order="${attr(order.id)}">
                         <td>${canSelectDraft(order)
-                            ? `<input type="checkbox" data-bulk-release-draft-order="${attr(order.id)}" aria-label="Select ${attr(order.orderCode)} for bulk release">`
+                            ? `<input type="checkbox" data-bulk-release-draft-order="${attr(order.id)}" aria-label="Select ${attr(order.orderCode)} for bulk release" ${selectedDraftIds.has(String(order.id)) ? "checked" : ""}>`
                             : `<input type="checkbox" data-batch-pick-ticket-order="${attr(order.id)}" aria-label="Select ${attr(order.orderCode)} for batch pick ticket printing" ${canBatchPrintPickTicket ? "" : "disabled"}>`}</td>
                         <td><button class="erp-list-link" type="button" data-open-warehouse-order="${attr(order.id)}">${esc(order.orderCode)}</button>${renderSalesOrderRelationship(order, { compact: true })}</td>
                         <td>${esc(order.accountName || "")}</td>
@@ -27322,6 +27326,7 @@
                     </table>
                 </div>
             `;
+            refreshBulkSalesOrderReleaseSelection();
         }
 
         function nextPortalOrderStatus(status) {
@@ -28428,7 +28433,18 @@
             </details>`;
         }
 
-        function getSelectedBulkSalesOrderIds() {
+        function getBulkSalesOrderSelectionViewKey(scope = getBulkSalesOrderReleaseScope()) {
+            if (!scope) return "";
+            return JSON.stringify([
+                scope.key,
+                String(currentAppUser?.id || ""),
+                norm(ui.portalOrderStatusFilter?.value || getPortalOrderDefaultStatusFilter()),
+                norm(ui.portalOrderSearch?.value || "")
+            ]);
+        }
+
+        function getSelectedBulkSalesOrderIds(viewKey = getBulkSalesOrderSelectionViewKey()) {
+            if (!viewKey || viewKey !== renderedBulkSalesOrderSelectionViewKey) return [];
             return [...ui.portalOrdersList.querySelectorAll("[data-bulk-release-draft-order]:checked")]
                 .map((checkbox) => checkbox.dataset.bulkReleaseDraftOrder).filter(Boolean);
         }
@@ -28445,7 +28461,8 @@
 
         async function releaseSelectedSalesOrderDrafts(button, messageElement) {
             const scope = getBulkSalesOrderReleaseScope();
-            const orderIds = getSelectedBulkSalesOrderIds();
+            const selectionViewKey = getBulkSalesOrderSelectionViewKey(scope);
+            const orderIds = getSelectedBulkSalesOrderIds(selectionViewKey);
             if (!scope || !orderIds.length || orderIds.length > 100) return;
             if (!await confirmWarehouseAction({
                 title: `Release ${num(orderIds.length)} selected draft${orderIds.length === 1 ? "" : "s"}?`,
@@ -28453,6 +28470,13 @@
                 confirmLabel: "Release Drafts"
             })) return;
             if (getBulkSalesOrderReleaseScope()?.key !== scope.key) return;
+            const currentOrderIds = getSelectedBulkSalesOrderIds();
+            const currentSelection = new Set(currentOrderIds);
+            if (getBulkSalesOrderSelectionViewKey() !== selectionViewKey
+                || currentOrderIds.length !== orderIds.length || orderIds.some((id) => !currentSelection.has(id))) {
+                showMessage(messageElement, "The draft selection changed. Review it before releasing.", "info");
+                return;
+            }
             await runActionWithFeedback({
                 button, messageElement, busyLabel: "Releasing...",
                 progressMessage: "Releasing selected drafts...", lockKey: "sales-order-bulk-release"
@@ -28464,6 +28488,12 @@
                 const released = result.released || [];
                 const skipped = result.skipped || [];
                 if (getBulkSalesOrderReleaseScope()?.key !== scope.key) return;
+                if (getBulkSalesOrderSelectionViewKey() === selectionViewKey
+                    && renderedBulkSalesOrderSelectionViewKey === selectionViewKey) {
+                    for (const checkbox of ui.portalOrdersList.querySelectorAll("[data-bulk-release-draft-order]:checked")) {
+                        if (currentSelection.has(checkbox.dataset.bulkReleaseDraftOrder)) checkbox.checked = false;
+                    }
+                }
                 latestBulkSalesOrderRelease = { key: scope.key, released, skipped };
                 await refreshPortalOrdersList(true, { allowAllCompanies: false, showLoading: false }).catch(() => {});
                 if (getBulkSalesOrderReleaseScope()?.key !== scope.key) return;
