@@ -53,20 +53,15 @@
     "node": ">=22"
   },
   "dependencies": {
-    "cheerio": "^1.2.0",
     "devalue": "^5.9.2",
     "express": "^4.22.2",
     "google-auth-library": "^11.1.0",
     "jose": "6.2.12",
     "nodemailer": "^10.5.0",
+    "parse5": "8.1.1",
     "pg": "^8.13.1",
     "ssh2-sftp-client": "^12.0.1",
     "stripe": "^18.4.0"
-  },
-  "overrides": {
-    "cheerio": {
-      "parse5": "8.1.1"
-    }
   },
   "directories": {
     "doc": "docs"

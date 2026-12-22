@@ -2,8 +2,12 @@
 const test=require("node:test");
 const assert=require("node:assert/strict");
 const {extractSnapshot,extractCanpar,createPublicHttpTracking,retryAfterMs,MAX_HTML}=require("./carrier-public-http");
-test("the shipped carrier HTML dependency tree resolves only patched parse5",()=>{
+test("the shipped carrier HTML dependency tree uses patched parse5 without the former selector chain",()=>{
     const packages=require("./package-lock.json").packages;
+    assert.equal(packages[""].dependencies.parse5,"8.1.1");
+    for(const name of ["cheerio","cheerio-select","css-select","css-what","domutils","htmlparser2"]) {
+        assert.ok(!Object.keys(packages).some(key=>key.endsWith(`node_modules/${name}`)),name);
+    }
     const versions=Object.entries(packages)
         .filter(([name])=>name.endsWith("/node_modules/parse5") || name==="node_modules/parse5")
         .map(([,metadata])=>metadata.version);
@@ -17,14 +21,18 @@ test("the shipped carrier HTML dependency tree resolves only patched parse5",()=
 test("HTML parsing binds the nonprint shipment identity and rejects changed scan layouts",()=>{
     const html=`<body><div class="hidden"><span>TEST-1</span></div><span class="font-bold text-xl">TEST-1</span>
         <table><tr><th>Status</th><th>Location</th><th>Date</th><th>Time</th></tr>
-        <tr><td><div>Delivered <span class="text-sm">Your shipment was delivered.</span></div></td><td>TEST</td><td>9/16/2026</td><td>4:00:00 PM</td></tr></table>
+        <tr><td><div>Delivered <span class="text-sm">Your shipment was delivered.</span></div></td><td>TEST &amp; CO<br>BRANCH</td><td>9/16/2026</td><td>4:00:00 PM</td></tr></table>
         <table><tr><th>#</th><th>Type</th><th>Quantity</th><th>Weight</th><th>Dimensions</th></tr><tr><td>1</td><td>Box</td><td>1</td><td>2lb</td><td>test</td></tr></table>
-        <script id="__NUXT_DATA__">[]</script></body>`;
+        <script id="__NUXT_DATA__"> []\n</script></body>`;
     const snapshot=extractSnapshot("GLS","TEST-1",html);
     assert.deepEqual(snapshot.identities,["TEST-1"]);
     assert.equal(snapshot.rows[1][0],"Delivered\nYour shipment was delivered.");
+    assert.equal(snapshot.rows[1][1],"TEST & CO\nBRANCH");
+    assert.equal(snapshot.nuxtPayload," []\n");
     assert.equal(snapshot.renderingTimezone,"UTC_SERVER_RENDERED");
     assert.throws(()=>extractSnapshot("GLS","TEST-1",html.replace("Status","Changed")));
+    assert.throws(()=>extractSnapshot("GLS","TEST-1",html+'<script id="__NUXT_DATA__">[]</script>'),/LAYOUT_REVIEW_REQUIRED/);
+    assert.deepEqual(extractSnapshot("GLS","TEST-1",html.replace("font-bold text-xl","not-font-bold text-xl")).identities,[]);
     assert.throws(()=>extractSnapshot("GLS","TEST-1","a".repeat(MAX_HTML+1)));
 });
 

@@ -1,6 +1,6 @@
 "use strict";
 
-const cheerio = require("cheerio");
+const {parse} = require("parse5");
 const {normalizeTrackingCarrier}=require("./carrier-tracking");
 const {buildPublicTrackingUrl,normalizePublicTracking}=require("./carrier-public-tracking");
 const MAX_HTML=2*1024*1024;
@@ -41,35 +41,66 @@ function extractCanpar(number,data) {
     return {identities:[shipment.barcode],rows};
 }
 
+function* walkHtml(root) {
+    const stack=[root];
+    while(stack.length) {
+        const node=stack.pop();
+        yield node;
+        const children=node.childNodes || [];
+        for(let i=children.length-1;i>=0;i--) stack.push(children[i]);
+    }
+}
+
+const htmlAttribute=(node,name)=>node.attrs?.find((attr)=>attr.name===name)?.value || "";
+const htmlClasses=(node)=>htmlAttribute(node,"class").split(/[\t\n\f\r ]+/);
+
+function htmlText(root, cellFormatting=false) {
+    const text=[];
+    for(const node of walkHtml(root)) {
+        if(node.nodeName==="#text") text.push(node.value);
+        else if(cellFormatting && (node.tagName==="br"
+            || (node.tagName==="span" && htmlClasses(node).includes("text-sm")))) text.push("\n");
+    }
+    const value=text.join("");
+    return cellFormatting ? value.split("\n").map((line)=>line.trim()).join("\n").trim() : value;
+}
+
+const rowCells=(row)=>row.childNodes.filter((node)=>node.tagName==="td" || node.tagName==="th");
+
+function readHtmlRows(table) {
+    return Array.from(walkHtml(table)).filter((node)=>node.tagName==="tr");
+}
+
+function readTable(table) {
+    return readHtmlRows(table).map((row)=>rowCells(row).map((cell)=>htmlText(cell,true)));
+}
+
 function extractSnapshot(carrier, number, html) {
     if(typeof html!=="string" || Buffer.byteLength(html)>MAX_HTML) throw Error("PAYLOAD_LIMIT");
-    const $=cheerio.load(html);
-    const cellText=(cell)=>{
-        const copy=$(cell).clone();
-        copy.find("br").replaceWith("\n");
-        copy.find("span.text-sm").prepend("\n");
-        return copy.text().split("\n").map((line)=>line.trim()).join("\n").trim();
-    };
-    const readRows=(table)=>$(table).find("tr").toArray().map((r)=>$(r).children("td,th").toArray().map(cellText));
+    const nodes=Array.from(walkHtml(parse(html)));
+    const tables=nodes.filter((node)=>node.tagName==="table");
     if(carrier==="GLS") {
-        const tables=$("table").toArray();
-        const scan=tables.filter((t)=>JSON.stringify(readRows(t)[0])===JSON.stringify(["Status","Location","Date","Time"]));
-        const pieces=tables.filter((t)=>JSON.stringify(readRows(t)[0])===JSON.stringify(["#","Type","Quantity","Weight","Dimensions"]));
-        const identity=$("span.font-bold.text-xl").toArray().map((n)=>$(n).text().trim()).filter((n)=>n===number);
-        if(scan.length!==1 || pieces.length!==1 || $("#__NUXT_DATA__").length!==1) throw Error("LAYOUT_REVIEW_REQUIRED");
-        return {identities:identity,rows:readRows(scan[0]),pieceCount:readRows(pieces[0]).length-1,nuxtPayload:$("#__NUXT_DATA__").text(),renderingTimezone:"UTC_SERVER_RENDERED"};
+        const rows=tables.map(readTable);
+        const scan=rows.filter((t)=>JSON.stringify(t[0])===JSON.stringify(["Status","Location","Date","Time"]));
+        const pieces=rows.filter((t)=>JSON.stringify(t[0])===JSON.stringify(["#","Type","Quantity","Weight","Dimensions"]));
+        const identity=nodes.filter((node)=>node.tagName==="span" && ["font-bold","text-xl"].every((token)=>htmlClasses(node).includes(token)))
+            .map((node)=>htmlText(node).trim()).filter((value)=>value===number);
+        const payloads=nodes.filter((node)=>htmlAttribute(node,"id")==="__NUXT_DATA__");
+        if(scan.length!==1 || pieces.length!==1 || payloads.length!==1) throw Error("LAYOUT_REVIEW_REQUIRED");
+        return {identities:identity,rows:scan[0],pieceCount:pieces[0].length-1,nuxtPayload:htmlText(payloads[0]),renderingTimezone:"UTC_SERVER_RENDERED"};
     }
     if(carrier==="ICS_COURIER") {
-        const summary=$("table[id$='_gvresult']"),detail=$("table[id$='_gvTracingDetail']");
+        const summary=tables.filter((node)=>htmlAttribute(node,"id").endsWith("_gvresult"));
+        const detail=tables.filter((node)=>htmlAttribute(node,"id").endsWith("_gvTracingDetail"));
         if(summary.length!==1 || detail.length!==1) throw Error("LAYOUT_REVIEW_REQUIRED");
-        const summaryRows=readRows(summary[0]);
+        const summaryRows=readTable(summary[0]);
         const headers=summaryRows[0];
         const currentRows=summaryRows.slice(1).filter((row)=>row.some(Boolean));
         const reviewedHeaders=["Tracking Number","Last Updated","Status","Signature","Est Delivery Date"];
         if(JSON.stringify(headers)!==JSON.stringify(reviewedHeaders) || currentRows.length!==1
             || currentRows[0].length!==reviewedHeaders.length) throw Error("LAYOUT_REVIEW_REQUIRED");
-        return {identities:summary.find("tr").toArray().filter((r)=>$(r).children("td").length)
-            .map((r)=>$(r).children("td").first().text().trim()),rows:readRows(detail[0]),
+        const firstCells=readHtmlRows(summary[0]).map((row)=>row.childNodes.find((node)=>node.tagName==="td")).filter(Boolean);
+        return {identities:firstCells.map((cell)=>htmlText(cell).trim()),rows:readTable(detail[0]),
             currentScan:{local:currentRows[0][1],label:currentRows[0][2]}};
     }
     throw Error("BROWSER_REQUIRED");
