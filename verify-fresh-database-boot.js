@@ -92,6 +92,7 @@ async function main() {
                 to_regclass($4) is not null as approvals,
                 to_regclass($5) is not null as billing_snapshots,
                 to_regclass($6) is not null as ship_to_addresses,
+                to_regclass($10) is not null as shipment_billing_email_settings,
                 not exists (
                     select 1 from unnest($8::text[]) as tracking(name)
                     where to_regclass(format('%I.%I', $7::text, tracking.name)) is null
@@ -116,7 +117,8 @@ async function main() {
                     "shopify_tracking_corrections", "shopify_tracking_order_contacts"],
                 ["shopify_delivery_notification_settings", "shopify_delivery_notification_native_reviews",
                     "shopify_delivery_notification_review_audit", "shopify_delivery_notification_outbox",
-                    "shopify_delivery_outbox_pending", "shopify_delivery_outbox_lease", "shopify_delivery_outbox_scope"]
+                    "shopify_delivery_outbox_pending", "shopify_delivery_outbox_lease", "shopify_delivery_outbox_scope"],
+                `${schema}.company_shipment_billing_email_settings`
             ]
         );
         const failed = Object.entries(checks.rows[0]).filter(([, value]) => value !== true);

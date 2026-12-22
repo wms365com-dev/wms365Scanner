@@ -100,12 +100,15 @@ test("rolling startup applies only missing objects and is read-only on repeat", 
         ...["item_kit_components", "idx_item_kit_components_parent", "idx_item_kit_components_component"].map((name) => ({ name }))
     ];
     const pool = fakePool([ready, ready, { rows: [...installed, { name: "portal_inbounds", column_name: "id" }] },
-        { rows: [] }, { rows: [] }, { rows: [] }, currentInboundStatus, trackingReady, trackingReady, trackingReady, trackingReady]);
+        { rows: [] }, { rows: [] }, { rows: [] }, currentInboundStatus, { rows: [] },
+        trackingReady, trackingReady, trackingReady, trackingReady]);
     assert.equal(await applyPendingAdditiveMigrations(pool), true);
-    assert.equal(pool.calls.length, 11);
+    assert.equal(pool.calls.length, 12);
     assert.match(pool.calls[3].sql, /^alter table portal_order_documents add column if not exists uploaded_by_portal_access_id bigint$/i);
     assert.match(pool.calls[4].sql, /^alter table portal_inbounds add column if not exists receiving_draft jsonb$/i);
     assert.match(pool.calls[5].sql, /^alter table portal_inbounds add column if not exists delivery_plan jsonb$/i);
+    assert.match(pool.calls[7].sql, /create table if not exists company_shipment_billing_email_settings/);
+    installed.push({ name: "company_shipment_billing_email_settings" });
     const currentAttachment = { name: "portal_order_documents", column_name: "uploaded_by_portal_access_id" };
     const deliveryPlanOnly = fakePool([ready, ready, { rows: [...installed, currentAttachment, { name: "portal_inbounds", column_name: "receiving_draft" }] },
         { rows: [] }, currentInboundStatus, trackingReady, trackingReady, trackingReady, trackingReady]);
