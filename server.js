@@ -24887,34 +24887,35 @@ async function insertEmailDeliveryLog(mailOptions = {}, provider = "") {
     const fromAddress = normalizeFreeText(mailOptions.from || SMTP_FROM).slice(0, 320);
     const replyTo = getEmailLogRecipients(mailOptions, "replyTo");
     try {
-        let result;
-        try {
-            result = await pool.query(
-                `
-                insert into email_delivery_log (
-                    status, provider, from_address, to_addresses, cc_addresses, bcc_addresses,
-                    reply_to, subject, account_name, source_type, source_ref, delivery_key, metadata
-                )
-                values ('PENDING', $1, $2, $3::jsonb, $4::jsonb, $5::jsonb, $6, $7, $8, $9, $10, $11, $12::jsonb)
-                returning id, status
-                `,
-                [
-                    normalizeText(provider || "UNKNOWN"),
-                    fromAddress,
-                    JSON.stringify(getEmailLogRecipients(mailOptions, "to")),
-                    JSON.stringify(getEmailLogRecipients(mailOptions, "cc")),
-                    JSON.stringify(getEmailLogRecipients(mailOptions, "bcc")),
-                    replyTo.join(", ").slice(0, 500),
-                    normalizeFreeText(mailOptions.subject || "WMS365 Notification").slice(0, 500),
-                    context.accountName,
-                    context.sourceType,
-                    context.sourceRef,
-                    deliveryKey || null,
-                    JSON.stringify(context.metadata)
-                ]
-            );
-        } catch (error) {
-            if (!deliveryKey || String(error?.code || "") !== "23505") throw error;
+        const result = await pool.query(
+            `
+            insert into email_delivery_log (
+                status, provider, from_address, to_addresses, cc_addresses, bcc_addresses,
+                reply_to, subject, account_name, source_type, source_ref, delivery_key, metadata
+            )
+            values ('PENDING', $1, $2, $3::jsonb, $4::jsonb, $5::jsonb, $6, $7, $8, $9, $10, $11, $12::jsonb)
+            on conflict (delivery_key) do nothing
+            returning id, status
+            `,
+            [
+                normalizeText(provider || "UNKNOWN"),
+                fromAddress,
+                JSON.stringify(getEmailLogRecipients(mailOptions, "to")),
+                JSON.stringify(getEmailLogRecipients(mailOptions, "cc")),
+                JSON.stringify(getEmailLogRecipients(mailOptions, "bcc")),
+                replyTo.join(", ").slice(0, 500),
+                normalizeFreeText(mailOptions.subject || "WMS365 Notification").slice(0, 500),
+                context.accountName,
+                context.sourceType,
+                context.sourceRef,
+                deliveryKey || null,
+                JSON.stringify(context.metadata)
+            ]
+        );
+        if (result.rowCount) {
+            return { id: result.rows[0].id || null, duplicate: false, status: result.rows[0].status || "PENDING" };
+        }
+        if (deliveryKey) {
             const existing = await pool.query(
                 "select id, status from email_delivery_log where delivery_key=$1 limit 1",
                 [deliveryKey]
@@ -24924,9 +24925,6 @@ async function insertEmailDeliveryLog(mailOptions = {}, provider = "") {
                 duplicate: true,
                 status: normalizeEmailDeliveryStatus(existing.rows[0]?.status) || "PENDING"
             };
-        }
-        if (result.rowCount) {
-            return { id: result.rows[0].id || null, duplicate: false, status: result.rows[0].status || "PENDING" };
         }
         return { id: null, duplicate: false, status: "" };
     } catch (error) {
