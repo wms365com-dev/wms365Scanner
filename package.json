@@ -63,6 +63,11 @@
     "ssh2-sftp-client": "^12.0.1",
     "stripe": "^18.4.0"
   },
+  "overrides": {
+    "cheerio": {
+      "parse5": "8.1.1"
+    }
+  },
   "directories": {
     "doc": "docs"
   },

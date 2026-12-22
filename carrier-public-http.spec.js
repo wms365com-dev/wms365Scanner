@@ -2,6 +2,18 @@
 const test=require("node:test");
 const assert=require("node:assert/strict");
 const {extractSnapshot,extractCanpar,createPublicHttpTracking,retryAfterMs,MAX_HTML}=require("./carrier-public-http");
+test("the shipped carrier HTML dependency tree resolves only patched parse5",()=>{
+    const packages=require("./package-lock.json").packages;
+    const versions=Object.entries(packages)
+        .filter(([name])=>name.endsWith("/node_modules/parse5") || name==="node_modules/parse5")
+        .map(([,metadata])=>metadata.version);
+    assert.ok(versions.length>0);
+    for(const version of versions){
+        const [major,minor,patch]=version.split(".").map(Number);
+        assert.ok(major>8 || (major===8 && (minor>1 || (minor===1 && patch>=1))), `Unpatched parse5 ${version} in the carrier HTML dependency tree`);
+    }
+});
+
 test("HTML parsing binds the nonprint shipment identity and rejects changed scan layouts",()=>{
     const html=`<body><div class="hidden"><span>TEST-1</span></div><span class="font-bold text-xl">TEST-1</span>
         <table><tr><th>Status</th><th>Location</th><th>Date</th><th>Time</th></tr>
