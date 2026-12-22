@@ -5731,6 +5731,10 @@ app.put("/api/admin/portal-orders/:id", async (req, res, next) => {
         const order = await withTransaction(async (client) => {
             await assertAppUserCompanyAccess(client, req.appUser, accountName);
             await assertCompanyFeatureEnabled(client, accountName, COMPANY_FEATURE_KEYS.ORDER_ENTRY);
+            if (Object.hasOwn(req.body || {}, "poNumberCorrection")) {
+                if (Object.hasOwn(req.body, "shipToCorrection")) throw httpError(400, "Save each order correction separately.");
+                return correctReleasedWarehouseOrderPoNumber(client, orderId, accountName, req.body.poNumberCorrection, req.appUser);
+            }
             if (Object.hasOwn(req.body || {}, "shipToCorrection")) {
                 return correctOpenWarehouseOrderShipTo(client, orderId, accountName, req.body.shipToCorrection, req.appUser);
             }
@@ -24058,6 +24062,47 @@ async function correctOpenWarehouseOrderShipTo(client, orderId, accountName, inp
     );
     const actor = appUser?.full_name || appUser?.email || "Warehouse";
     await insertActivity(client, "order", `Corrected delivery address on ${order.orderCode}`, `${actor} | ${changedFields.join(", ")}`);
+    return getPortalOrderById(client, orderId, accountName);
+}
+
+async function correctReleasedWarehouseOrderPoNumber(client, orderId, accountName, input, appUser) {
+    if (!userHasPermission(appUser, RBAC_PERMISSIONS.WAREHOUSE_ADMIN)) {
+        throw httpError(403, "Warehouse admin access is required to correct the PO number.");
+    }
+    const locked = await client.query("select updated_at from portal_orders where id=$1 and account_name=$2 for update", [orderId, accountName]);
+    if (locked.rowCount !== 1) throw httpError(404, "That sales order could not be found.");
+    const { fulfillmentLocationIds } = await assertAppUserCustomerWarehouseAccess(client, appUser, { accountName, orderId });
+    const order = await getPortalOrderById(client, orderId, accountName);
+    if (!order) throw httpError(404, "That sales order could not be found.");
+    if (fulfillmentLocationIds?.length && (
+        !fulfillmentLocationIds.includes(toPositiveInt(order.fulfillmentLocationId))
+        || scopePortalOrderToFulfillmentLocationIds(order, fulfillmentLocationIds).warehouseAccessScoped
+    )) {
+        throw httpError(403, "Correcting the PO number requires access to every shipment warehouse.");
+    }
+    if (order.status !== "RELEASED" || order.shippedAt) {
+        throw httpError(409, "This PO correction is only available on released orders before picking starts.");
+    }
+    if (order.routedAt || order.routingAppointment || order.shippedTrackingReference
+        || (order.warehouseShipments || []).some((shipment) => shipment.trackingReference || shipment.bolReference || shipment.status !== "RELEASED")
+        || (order.documents || []).some((document) => [
+            PORTAL_ORDER_DOCUMENT_CATEGORIES.SHIPPING_LABEL,
+            PORTAL_ORDER_DOCUMENT_CATEGORIES.SHIPMENT_BOL,
+            PORTAL_ORDER_DOCUMENT_CATEGORIES.SHIPMENT_PACKING_SLIP
+        ].includes(document.documentCategory))) {
+        throw httpError(409, "This order already has routing, shipment activity, or shipping paperwork. Review those records before changing its PO number.");
+    }
+    const expectedUpdatedAt = typeof input?.expectedUpdatedAt === "string" ? Date.parse(input.expectedUpdatedAt) : NaN;
+    if (expectedUpdatedAt !== new Date(locked.rows[0].updated_at).getTime()) {
+        throw httpError(409, "This sales order changed. Reload it and review the PO number before saving again.");
+    }
+    const raw = input?.poNumber;
+    const poNumber = typeof raw === "string" && !/[\x00-\x1f\x7f]/.test(raw) ? raw.trim() : "";
+    if (!poNumber || poNumber.length > 200) throw httpError(400, "Enter a PO number of 1 to 200 characters.");
+    if (poNumber === order.poNumber) return order;
+    await client.query("update portal_orders set po_number=$3, updated_at=now() where id=$1 and account_name=$2", [orderId, accountName, poNumber]);
+    const actor = appUser?.full_name || appUser?.email || "Warehouse";
+    await insertActivity(client, "order", `Corrected PO number on ${order.orderCode}`, `${actor} | ${order.poNumber || "(blank)"} -> ${poNumber}`);
     return getPortalOrderById(client, orderId, accountName);
 }
 

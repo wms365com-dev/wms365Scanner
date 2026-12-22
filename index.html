@@ -9802,10 +9802,11 @@
                     </div>
                     <form id="warehouseOrderForm" class="form-grid" autocomplete="off">
                         <input id="warehouseOrderId" type="hidden">
-                        <label class="field">
-                            <span>PO #</span>
+                        <div class="field">
+                            <span><label for="warehouseOrderPoNumber">PO #</label></span>
                             <input id="warehouseOrderPoNumber" type="text" placeholder="Required">
-                        </label>
+                            <button class="btn secondary" id="warehouseOrderSavePoNumberBtn" type="button" hidden>Save PO #</button>
+                        </div>
                         <label class="field">
                             <span>Shipping Reference</span>
                             <input id="warehouseOrderShippingReference" type="text" placeholder="Required">
@@ -11681,7 +11682,7 @@
         let currentOrderRoutingDraft = null;
         let currentOrderBolOrderId = "";
         let currentOrderBolDetail = null;
-        let warehouseOrderShipToVersion = null;
+        let warehouseOrderHeaderVersion = null;
         let productRecommendationRecords = [];
         let editingWarehouseInboundId = "";
         let warehouseInboundEditVersion = null;
@@ -12549,6 +12550,7 @@
             warehouseOrderId: document.getElementById("warehouseOrderId"),
             warehouseOrderCompanyMeta: document.getElementById("warehouseOrderCompanyMeta"),
             warehouseOrderPoNumber: document.getElementById("warehouseOrderPoNumber"),
+            warehouseOrderSavePoNumberBtn: document.getElementById("warehouseOrderSavePoNumberBtn"),
             warehouseOrderShippingReference: document.getElementById("warehouseOrderShippingReference"),
             warehouseOrderRequestedShipDate: document.getElementById("warehouseOrderRequestedShipDate"),
             warehouseOrderShipmentMethod: document.getElementById("warehouseOrderShipmentMethod"),
@@ -13536,6 +13538,7 @@
             ui.addWarehouseOrderLineBtn?.addEventListener("click", selectWarehouseSalesOrderItem);
             ui.resetWarehouseOrderBtn?.addEventListener("click", () => openNewSalesOrderDocument());
             ui.saveWarehouseOrderDraftBtn?.addEventListener("click", saveWarehouseSalesOrderDraft);
+            ui.warehouseOrderSavePoNumberBtn?.addEventListener("click", saveWarehouseOrderPoNumberCorrection);
             ui.warehouseOrderSaveShipToBtn?.addEventListener("click", saveWarehouseOrderShipToCorrection);
             ui.archiveWarehouseOrderBtn?.addEventListener("click", archiveWarehouseSalesOrderDraft);
             ui.deleteWarehouseOrderBtn?.addEventListener("click", deleteWarehouseSalesOrder);
@@ -23679,6 +23682,12 @@
                 button.disabled = !hasCompany || !featureEnabled || lockedOrder;
                 button.hidden = lockedOrder;
             });
+            const maySavePoNumber = hasCompany && featureEnabled && canCorrectWarehouseOrderPoNumber(currentOrder);
+            if (ui.warehouseOrderPoNumber) ui.warehouseOrderPoNumber.readOnly = lockedOrder && !maySavePoNumber;
+            if (ui.warehouseOrderSavePoNumberBtn) {
+                ui.warehouseOrderSavePoNumberBtn.hidden = !maySavePoNumber;
+                ui.warehouseOrderSavePoNumberBtn.disabled = !maySavePoNumber;
+            }
             if (ui.warehouseOrderSaveShipToBtn) {
                 ui.warehouseOrderSaveShipToBtn.hidden = !featureEnabled || !canCorrectWarehouseOrderShipTo(currentOrder);
                 ui.warehouseOrderSaveShipToBtn.disabled = ui.warehouseOrderSaveShipToBtn.hidden;
@@ -24205,7 +24214,7 @@
             ui.warehouseOrderShipmentMethod.value = normalizeShipmentMethod(order?.shipmentMethod || "LTL_FREIGHT");
             ui.warehouseOrderPlannedCarrierName.value = order?.plannedCarrierName || "";
             ui.warehouseOrderPlannedServiceLevel.value = order?.plannedServiceLevel || "";
-            warehouseOrderShipToVersion = order?.id && order.updatedAt
+            warehouseOrderHeaderVersion = order?.id && order.updatedAt
                 ? { id: String(order.id), accountName: order.accountName, updatedAt: order.updatedAt }
                 : null;
             const shipTo = getPortalOrderShipToFields(order);
@@ -24502,6 +24511,62 @@
             }
         }
 
+        function canCorrectWarehouseOrderPoNumber(order) {
+            return ["WAREHOUSE_ADMIN", "SUPER_ADMIN"].includes(norm(getCurrentAppUser()?.role))
+                && order?.status === "RELEASED" && !order.warehouseAccessScoped && !order.shippedAt
+                && !order.routedAt && !order.routingAppointment && !order.shippedTrackingReference
+                && !(order.warehouseShipments || []).some((shipment) => shipment.trackingReference
+                    || shipment.bolReference || shipment.status !== "RELEASED")
+                && !(order.documents || []).some((document) =>
+                    ["SHIPPING_LABEL", "SHIPMENT_BOL", "SHIPMENT_PACKING_SLIP"].includes(document.documentCategory));
+        }
+
+        async function saveWarehouseOrderPoNumberCorrection(context = null) {
+            const version = warehouseOrderHeaderVersion;
+            const order = getPortalOrderById(editingWarehouseOrderId);
+            if (!version || version.id !== String(editingWarehouseOrderId) || !canCorrectWarehouseOrderPoNumber(order)) {
+                return showMessage(ui.warehouseOrderMessage, "Open an eligible released order before correcting its PO number.", "error");
+            }
+            const poNumber = ui.warehouseOrderPoNumber.value.trim();
+            if (!poNumber || poNumber.length > 200) {
+                ui.warehouseOrderPoNumber.focus();
+                return showMessage(ui.warehouseOrderMessage, "Enter a PO number of 1 to 200 characters.", "error");
+            }
+            try {
+                return await runActionWithFeedback({
+                    button: resolveActionButton(context, ui.warehouseOrderSavePoNumberBtn),
+                    busyLabel: "Saving...",
+                    messageElement: ui.warehouseOrderMessage,
+                    progressMessage: "Saving the PO number..."
+                }, async () => {
+                    const response = await requestJson(`/api/admin/portal-orders/${encodeURIComponent(version.id)}`, {
+                        method: "PUT",
+                        body: JSON.stringify({
+                            accountName: version.accountName,
+                            poNumberCorrection: { poNumber, expectedUpdatedAt: version.updatedAt }
+                        })
+                    });
+                    const saved = response?.order;
+                    if (String(saved?.id) !== version.id || !saved.updatedAt) throw new Error("The corrected order could not be loaded.");
+                    mergePortalOrderRecord(saved);
+                    renderPortalOrdersList();
+                    if (warehouseOrderHeaderVersion === version) {
+                        warehouseOrderHeaderVersion = { ...version, updatedAt: saved.updatedAt };
+                        if (ui.warehouseOrderPoNumber.value.trim() === poNumber) ui.warehouseOrderPoNumber.value = saved.poNumber;
+                        if (warehouseSalesOrderFormBaseline) {
+                            const baseline = JSON.parse(warehouseSalesOrderFormBaseline);
+                            warehouseSalesOrderFormBaseline = JSON.stringify({ ...baseline, poNumber: saved.poNumber });
+                        }
+                        showMessage(ui.warehouseOrderMessage, "PO number saved. Order status and allocations are unchanged.", "success");
+                    }
+                    return saved;
+                });
+            } catch (error) {
+                if (warehouseOrderHeaderVersion === version) showMessage(ui.warehouseOrderMessage, error.message, "error");
+                return null;
+            }
+        }
+
         function canCorrectWarehouseOrderShipTo(order) {
             return ["WAREHOUSE_ADMIN", "SUPER_ADMIN"].includes(norm(getCurrentAppUser()?.role))
                 && ["RELEASED", "STAGED"].includes(order?.status) && !order.shippedAt && !order.routedAt
@@ -24509,7 +24574,7 @@
         }
 
         async function saveWarehouseOrderShipToCorrection(context = null) {
-            const version = warehouseOrderShipToVersion;
+            const version = warehouseOrderHeaderVersion;
             const order = getPortalOrderById(editingWarehouseOrderId);
             if (!version || version.id !== String(editingWarehouseOrderId) || !canCorrectWarehouseOrderShipTo(order)) {
                 return showMessage(ui.warehouseOrderMessage, "Open a released or staged order before correcting its destination.", "error");
