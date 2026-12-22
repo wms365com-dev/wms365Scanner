@@ -2,9 +2,77 @@ const test = require("node:test");
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
+const vm = require("node:vm");
 
 const server = fs.readFileSync(path.join(__dirname, "server.js"), "utf8");
 const desktop = fs.readFileSync(path.join(__dirname, "index.html"), "utf8");
+
+function duplicateFixture({ method = "LTL_FREIGHT", locations = [1], split = false, existingId = null, draftLocations = locations } = {}) {
+    const source = {
+        status: "STAGED", fulfillmentLocationId: "1", orderCode: "TEST-SOURCE", accountName: "TEST",
+        shipmentMethod: method, lines: [{ sku: "TEST-SKU", quantity: 7, pickLocations: ["TEST-BIN"] }],
+        outboundPallets: { totalPalletsOut: 5, newPalletsUsed: 2 },
+        routingTotalWeight: 125.5, routingWeightUom: "KG", routedAt: "TEST", shippedTrackingReference: "TEST"
+    };
+    const saved = [];
+    const start = server.indexOf("async function duplicateWarehousePortalOrder");
+    const end = server.indexOf("async function createReturnInboundFromShippedOrder", start);
+    const httpError = (status, message) => Object.assign(new Error(message), { status });
+    const duplicate = vm.runInNewContext(`(${server.slice(start, end).trim()})`, {
+        toPositiveInt: Number,
+        assertAppUserCustomerWarehouseAccess: async (_client, _user, { orderId }) => ({
+            fulfillmentLocationIds: orderId === 2 ? draftLocations : locations
+        }),
+        getPortalOrderById: async (_client, id) => ({ ...source, fulfillmentLocationId: id === 2 ? "2" : "1" }),
+        scopePortalOrderToFulfillmentLocationIds: (order) => ({ ...order, warehouseAccessScoped: split }),
+        shipmentMethodUsesPalletTracking: (value) => value !== "PARCEL",
+        appendReturnReference: (value) => `${value}-R`,
+        savePortalOrderDraftForAccount: async (_client, _account, payload) => {
+            saved.push(payload);
+            return { id: 2, orderCode: "TEST-SOURCE-R", status: "DRAFT" };
+        },
+        insertActivity: async () => {},
+        httpError
+    });
+    const client = { query: async (sql) => {
+        if (sql.startsWith("select id, account_name")) return { rowCount: 1, rows: [{ account_name: "TEST" }] };
+        if (sql.startsWith("select id from portal_orders")) return existingId ? { rowCount: 1, rows: [{ id: existingId }] } : { rowCount: 0 };
+        return { rowCount: 1 };
+    } };
+    return { saved, run: () => duplicate(client, 1) };
+}
+
+test("freight duplicate seeds pallet total and weight but never copies shipment or allocation details", async () => {
+    const fixture = duplicateFixture();
+    const result = await fixture.run();
+    assert.equal(result.order.status, "DRAFT");
+    const [payload] = fixture.saved;
+    assert.equal(payload.outboundPallets.totalPalletsOut, 5);
+    assert.deepEqual(Object.keys(payload.outboundPallets), ["totalPalletsOut"]);
+    assert.equal(payload.routingTotalWeight, 125.5);
+    assert.equal(payload.routingWeightUom, "KG");
+    assert.equal(payload.lines[0].pickLocations, undefined);
+    assert.equal(payload.routedAt, undefined);
+    assert.equal(payload.shippedTrackingReference, undefined);
+});
+
+test("parcel duplicate does not adopt freight metrics", async () => {
+    const fixture = duplicateFixture({ method: "PARCEL" });
+    await fixture.run();
+    assert.equal(fixture.saved[0].outboundPallets, undefined);
+    assert.equal(fixture.saved[0].routingTotalWeight, undefined);
+});
+
+test("duplicate denies partial warehouse access and refuses to replay an out-of-scope copy", async () => {
+    for (const options of [{ locations: [2] }, { split: true }, { existingId: 2 }]) {
+        const fixture = duplicateFixture(options);
+        await assert.rejects(fixture.run(), { status: 403 });
+        assert.equal(fixture.saved.length, 0);
+    }
+    const replay = duplicateFixture({ existingId: 2, draftLocations: [2] });
+    assert.equal((await replay.run()).alreadyExists, true);
+    assert.equal(replay.saved.length, 0);
+});
 
 test("sales orders expose duplicate and shipped-order return actions", () => {
     assert.match(server, /app\.post\("\/api\/admin\/portal-orders\/:id\/duplicate"/);

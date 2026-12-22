@@ -24070,13 +24070,25 @@ async function duplicateWarehousePortalOrder(client, orderId, appUser = null) {
     const normalizedOrderId = toPositiveInt(orderId);
     const locked = await client.query("select id, account_name from portal_orders where id = $1 for update", [normalizedOrderId]);
     if (locked.rowCount !== 1) throw httpError(404, "That sales order could not be found.");
-    await assertAppUserCompanyAccess(client, appUser, locked.rows[0].account_name);
+    const accountName = locked.rows[0].account_name;
+    const readFullyAccessibleOrder = async (id) => {
+        const { fulfillmentLocationIds } = await assertAppUserCustomerWarehouseAccess(client, appUser, { accountName, orderId: id });
+        const order = await getPortalOrderById(client, id, accountName);
+        if (!order) throw httpError(404, "That sales order could not be found.");
+        if (fulfillmentLocationIds?.length && (
+            !fulfillmentLocationIds.includes(toPositiveInt(order.fulfillmentLocationId))
+            || scopePortalOrderToFulfillmentLocationIds(order, fulfillmentLocationIds).warehouseAccessScoped
+        )) {
+            throw httpError(403, "Duplicating this order requires access to every shipment warehouse.");
+        }
+        return order;
+    };
+    const source = await readFullyAccessibleOrder(normalizedOrderId);
     const existing = await client.query("select id from portal_orders where duplicated_from_order_id = $1 limit 1", [normalizedOrderId]);
     if (existing.rowCount === 1) {
-        return { order: await getPortalOrderById(client, existing.rows[0].id, locked.rows[0].account_name), alreadyExists: true };
+        return { order: await readFullyAccessibleOrder(existing.rows[0].id), alreadyExists: true };
     }
-    const source = await getPortalOrderById(client, normalizedOrderId, locked.rows[0].account_name);
-    if (!source || !["DRAFT", "RELEASED", "PICKING", "PICKED", "STAGED", "SHIPPED"].includes(source.status)) {
+    if (!["DRAFT", "RELEASED", "PICKING", "PICKED", "STAGED", "SHIPPED"].includes(source.status)) {
         throw httpError(400, "Only an open or shipped sales order can be duplicated.");
     }
     const actor = appUser?.full_name || appUser?.email || "Warehouse";
@@ -24089,6 +24101,11 @@ async function duplicateWarehousePortalOrder(client, orderId, appUser = null) {
         requestedShipDate: source.requestedShipDate,
         orderType: source.orderType,
         shipmentMethod: source.shipmentMethod,
+        ...(shipmentMethodUsesPalletTracking(source.shipmentMethod) ? {
+            outboundPallets: { totalPalletsOut: source.outboundPallets.totalPalletsOut },
+            routingTotalWeight: source.routingTotalWeight,
+            routingWeightUom: source.routingWeightUom
+        } : {}),
         orderNotes: [`Duplicated from ${source.orderCode}.`, source.orderNotes || ""].filter(Boolean).join(" "),
         shipToName: source.shipToName,
         shipToPhone: source.shipToPhone,
