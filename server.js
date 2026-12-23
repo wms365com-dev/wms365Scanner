@@ -20863,7 +20863,23 @@ async function attachActiveTemporaryOversellPoliciesToOrderLines(client, lineRow
     return lineRows;
 }
 
-async function buildPortalOrderLocationSummaries(client, lineRows = []) {
+async function getPortalOrderAvailabilityWarehouseCodes(client, orderRow) {
+    const locationId = toPositiveInt(orderRow?.fulfillment_location_id);
+    const warehouseCode = getFulfillmentLocationCodeForWarehouseRule(orderRow);
+    if (!locationId || !warehouseCode || orderRow.split_fulfillment_approved === true) return [];
+
+    // Use the ordinary release scope while leaving already-approved split orders intact.
+    if (orderRow.portal_inventory_pool_enabled === true) {
+        const sources = await getPortalInventoryPoolSources(client, orderRow.account_name, locationId);
+        if (sources.some((source) => source.requires_internal_transfer === true)) {
+            return [...new Set(sources.map(getFulfillmentLocationCodeForWarehouseRule).filter(Boolean))];
+        }
+    }
+    const prefix = await getWarehouseLocationFilterPrefix(client, orderRow.account_name, orderRow, { direction: "OUTBOUND" });
+    return prefix ? [warehouseCode] : [];
+}
+
+async function buildPortalOrderLocationSummaries(client, lineRows = [], warehouseCodes = []) {
     const skuPairs = [];
     const seen = new Set();
     for (const row of lineRows) {
@@ -20893,6 +20909,13 @@ async function buildPortalOrderLocationSummaries(client, lineRows = []) {
                 join requested_skus r
                   on r.account_name = i.account_name
                  and r.sku = i.sku
+                where cardinality($5::text[]) = 0
+                   or exists (
+                       select 1
+                       from unnest($5::text[]) as warehouse(code)
+                       where upper(i.location) = warehouse.code
+                          or starts_with(upper(i.location), warehouse.code || '-')
+                   )
             ),
             allocated as (
                 select
@@ -20931,7 +20954,7 @@ async function buildPortalOrderLocationSummaries(client, lineRows = []) {
                 i.location asc,
                 i.lot_number asc
         `,
-        [accounts, skus, ACTIVE_PORTAL_ORDER_STATUSES, [...NON_PICKABLE_LOCATION_TYPES]]
+        [accounts, skus, ACTIVE_PORTAL_ORDER_STATUSES, [...NON_PICKABLE_LOCATION_TYPES], warehouseCodes]
     );
 
     const byKey = new Map();
@@ -21618,7 +21641,10 @@ async function getPortalOrderById(client, orderId, accountName, downloadPathPref
     const shipmentTracking = await getShipmentTrackingForOrder(client, orderId, normalizedAccount);
     await attachActiveTemporaryOversellPoliciesToOrderLines(client, linesResult.rows);
     const allocationSummaries = await buildPortalOrderAllocationSummaries(client, linesResult.rows);
-    const locationSummaries = await buildPortalOrderLocationSummaries(client, linesResult.rows);
+    const warehouseCodes = linesResult.rowCount
+        ? await getPortalOrderAvailabilityWarehouseCodes(client, orderResult.rows[0])
+        : [];
+    const locationSummaries = await buildPortalOrderLocationSummaries(client, linesResult.rows, warehouseCodes);
 
     const order = mapPortalOrders(orderResult.rows, linesResult.rows, documentsResult.rows, downloadPathPrefix, locationSummaries, allocationSummaries, shipmentLinesResult.rows, printSummariesResult.rows)[0] || null;
     if (!order) return null;
