@@ -17247,8 +17247,10 @@ async function importStoreOrdersForIntegration(client, integrationRow, orders, a
 
             let importedOrder = null;
             if (normalizedProvider === SHOPIFY_SYNC_PROVIDER) {
-                const payload = applyStoreSkuMappingsToPortalOrderPayload(
-                    mapShopifyOrderToPortalDraft(integrationRow.account_name, order, integrationRow, skuMappingLookup),
+                const payload = await buildShopifyImportPayload(
+                    client,
+                    integrationRow,
+                    order,
                     skuMappingLookup,
                     itemKitComponentLookup
                 );
@@ -18406,12 +18408,16 @@ function mapShopifyOrderToPortalDraft(accountName, order, integrationRow, skuMap
         || `Shopify ${order?.name || order?.id || "Order"}`
     );
     const contactPhone = normalizeFreeText(address?.phone || order?.phone || customer?.phone || order?.email || "NO PHONE");
-    const lines = (Array.isArray(order?.line_items) ? order.line_items : [])
-        .map((line) => ({
-            sku: resolveShopifyLineExternalSku(line, skuMappingLookup),
-            quantity: toPositiveInt(line?.fulfillable_quantity ?? line?.current_quantity ?? line?.quantity)
-        }))
-        .filter((line) => line.sku && line.quantity);
+    const lines = [];
+    for (const line of Array.isArray(order?.line_items) ? order.line_items : []) {
+        const quantity = toPositiveInt(line?.fulfillable_quantity ?? line?.current_quantity ?? line?.quantity);
+        if (!quantity) continue;
+        const sku = resolveShopifyLineExternalSku(line, skuMappingLookup);
+        if (!sku && line?.requires_shipping !== false) {
+            throw httpError(400, "A shippable Shopify line has no SKU or configured variant mapping. Check the store SKU mapping.");
+        }
+        if (sku) lines.push({ sku, quantity });
+    }
 
     if (!lines.length) {
         throw httpError(400, `Shopify order ${normalizeFreeText(order?.name || order?.id || "")} does not have any shippable SKU lines to import.`);
@@ -18454,6 +18460,28 @@ function mapShopifyOrderToPortalDraft(accountName, order, integrationRow, skuMap
         shipToPhone: contactPhone,
         lines
     };
+}
+
+async function buildShopifyImportPayload(client, integrationRow, order, skuMappingLookup, itemKitComponentLookup) {
+    const accountName = normalizeText(integrationRow.account_name);
+    const payload = applyStoreSkuMappingsToPortalOrderPayload(
+        mapShopifyOrderToPortalDraft(accountName, order, integrationRow, skuMappingLookup),
+        skuMappingLookup,
+        itemKitComponentLookup
+    );
+    const skus = [...new Set(payload.lines.map((line) => line.sku))];
+    const { rows } = await client.query(
+        "select sku from item_catalog where account_name = $1 and sku = any($2::text[])",
+        [accountName, skus]
+    );
+    const known = new Set(rows.map((row) => row.sku));
+    const missing = payload.lines.find((line) => !known.has(line.sku));
+    if (missing) {
+        const sourceSku = missing.externalSku || missing.sku;
+        const target = sourceSku === missing.sku ? "" : ` (mapped to ${missing.sku})`;
+        throw httpError(400, `Shopify SKU ${sourceSku}${target} does not resolve to a catalogue item for this company. Check the store SKU mapping.`);
+    }
+    return payload;
 }
 
 function buildSftpConnectionConfig(integrationRow) {
@@ -48694,6 +48722,8 @@ module.exports = {
     verifyShopifyOAuthState,
     buildShopifyOAuthAuthorizeUrl,
     mapShopifyOrderToPortalDraft,
+    buildShopifyImportPayload,
+    importStoreOrdersForIntegration,
     resolveShopifyLineExternalSku,
     applyStoreSkuMappingsToPortalOrderPayload,
     getItemKitComponentLookup,
