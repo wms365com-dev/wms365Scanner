@@ -133,7 +133,7 @@ test("the Sales Orders list keeps Bulk Release distinct from Batch Print and ren
 });
 
 function bulkSelectionFixture() {
-    const { load } = require("cheerio");
+    const { parseFragment } = require("parse5");
     const order = (id, values = {}) => ({
         id, orderCode: `TEST-${id}`, status: "DRAFT", accountName: "TEST OWNER",
         fulfillmentLocationId: "7", lines: [], ...values
@@ -143,12 +143,14 @@ function bulkSelectionFixture() {
     const list = {
         set innerHTML(value) {
             markup = value;
-            const $ = load(value);
-            boxes = $("[data-bulk-release-draft-order]").toArray().map((el) => ({
-                dataset: { bulkReleaseDraftOrder: $(el).attr("data-bulk-release-draft-order") },
-                checked: $(el).attr("checked") !== undefined
+            const attribute = (node, name) => node.attrs?.find(attr => attr.name === name);
+            const nodes = [parseFragment(value)];
+            for (let i = 0; i < nodes.length; i++) nodes.push(...(nodes[i].childNodes || []));
+            boxes = nodes.filter(node => attribute(node, "data-bulk-release-draft-order")).map(node => ({
+                dataset: { bulkReleaseDraftOrder: attribute(node, "data-bulk-release-draft-order").value },
+                checked: Boolean(attribute(node, "checked"))
             }));
-            button = $("[data-release-selected-drafts]").length ? { disabled: true, textContent: "" } : null;
+            button = nodes.some(node => attribute(node, "data-release-selected-drafts")) ? { disabled: true, textContent: "" } : null;
         },
         querySelectorAll(selector) {
             if (selector === "[data-bulk-release-draft-order]:checked") return boxes.filter((box) => box.checked);

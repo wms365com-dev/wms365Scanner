@@ -24,15 +24,32 @@ async function main() {
     const connectionString = process.env.DATABASE_URL || process.env.DATABASE_PRIVATE_URL;
     if (!connectionString) throw new Error("DATABASE_URL is required.");
     const verifyReceivingUpgrade = process.argv.includes("--verify-receiving-upgrade");
+    const verifyShopifyImport = process.argv.includes("--verify-shopify-import");
     if (verifyReceivingUpgrade && (process.env.RAILWAY_ENVIRONMENT_NAME !== "customer-sandbox"
         || process.env.RAILWAY_SERVICE_NAME !== "wms365-sandbox"
         || new URL(connectionString).hostname !== "postgres-xihr.railway.internal"
         || process.env.WMS365_SANDBOX_EXTERNAL_SIDE_EFFECTS_DISABLED !== "true")) {
         throw new Error("Receiving upgrade verification requires the isolated sandbox with notifications disabled.");
     }
+    if (verifyShopifyImport) {
+        const { requireSandboxConfiguration } = require("./scripts/verify-test-company-authenticated-task-scope");
+        const sandbox = requireSandboxConfiguration();
+        if (new URL(connectionString).href !== new URL(sandbox.connectionString).href) {
+            throw new Error("Shopify import verification requires the pinned private sandbox database connection.");
+        }
+    }
     const schema = `wms365_boot_${crypto.randomBytes(6).toString("hex")}`;
     const admin = new Client({ connectionString, ssl: { rejectUnauthorized: false } });
     await admin.connect();
+    if (verifyShopifyImport) {
+        const { requireDesignatedTestCompany } = require("./scripts/designated-test-company");
+        try {
+            await requireDesignatedTestCompany(admin);
+        } catch (error) {
+            await admin.end();
+            throw error;
+        }
+    }
     const lockResult = await admin.query(
         "select pg_try_advisory_lock(hashtext('wms365_fresh_database_boot')) as acquired"
     );
@@ -123,6 +140,16 @@ async function main() {
         );
         const failed = Object.entries(checks.rows[0]).filter(([, value]) => value !== true);
         if (failed.length) throw new Error(`Fresh boot missing: ${failed.map(([name]) => name).join(", ")}`);
+        if (verifyShopifyImport) {
+            const { verifyShopifyImportWorkflow } = require("./scripts/verify-test-company-shopify-import");
+            const isolated = new Client({ connectionString: isolatedUrl.toString(), ssl: { rejectUnauthorized: false } });
+            await isolated.connect();
+            try {
+                await verifyShopifyImportWorkflow(isolated, schema, port);
+            } finally {
+                await isolated.end();
+            }
+        }
         if (verifyReceivingUpgrade) {
             await stopChild(child);
             const {
