@@ -7,6 +7,7 @@ const root = __dirname;
 const helper = fs.readFileSync(path.join(root, "scripts", "wms365-railway.ps1"), "utf8");
 const policy = fs.readFileSync(path.join(root, "docs", "WMS365_STAGING_RELEASE_POLICY.md"), "utf8");
 const operations = fs.readFileSync(path.join(root, "docs", "WMS365_RAILWAY_OPERATIONS.md"), "utf8");
+const railwayConfig = fs.readFileSync(path.join(root, ".railway", "railway.ts"), "utf8");
 
 test("production helper cannot upload a local worktree", () => {
     const deployBlock = helper.match(/"deploy"\s*\{([\s\S]*?)\n\s*\}/)?.[1] || "";
@@ -39,4 +40,13 @@ test("transport retry policy cannot excuse an executed test failure", () => {
     assert.match(policy, /Promotion remains blocked until every required command completes successfully/);
     assert.match(policy, /starts and exits nonzero[\s\S]*real failed gate/);
     assert.match(policy, /immutable release branch/);
+});
+
+test("IaC plans leave both application source pins to the exact-artifact release workflow", () => {
+    for (const service of ["wms365Scanner", "wms365-sandbox"]) {
+        const block = railwayConfig.split(`service("${service}", {`)[1]?.split(/\n\s*\}\);/)[0];
+        assert.ok(block, `${service} must remain in the Railway plan`);
+        assert.doesNotMatch(block, /\bsource\s*:/);
+    }
+    assert.doesNotMatch(railwayConfig, /codex\/production-release/);
 });

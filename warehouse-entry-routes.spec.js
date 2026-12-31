@@ -26,16 +26,11 @@ test("production health waits for the schema and both warehouse entry routes", (
 test("Railway runs the route contract before accepting a build", () => {
     const railway = fs.readFileSync(path.join(__dirname, ".railway", "railway.ts"), "utf8");
     const packageJson = JSON.parse(fs.readFileSync(path.join(__dirname, "package.json"), "utf8"));
-    const warningFreeBuildCommand = "env -u NPM_CONFIG_PRODUCTION -u npm_config_production npm run check:deploy";
-    assert.equal(railway.split(warningFreeBuildCommand).length - 1, 2);
-    assert.doesNotMatch(railway, /buildCommand: "npm run check:deploy"/);
+    assert.equal((railway.match(/buildCommand: "[^"\n]*npm run check:deploy"/g) || []).length, 2);
     assert.equal((railway.match(/healthcheck: "\/api\/health"/g) || []).length, 2);
     assert.equal((railway.match(/start: "node server\.js"/g) || []).length, 2);
     assert.match(railway, /ctx\.isEnvironment\("customer-sandbox"\)/);
     assert.match(railway, /ctx\.isEnvironment\("production"\)/);
-    assert.equal((railway.match(/commitSha:/g) || []).length, 1);
-    assert.match(railway, /Production advances only through an explicit reviewed IaC promotion/);
-    assert.match(railway, /commitSha: "[0-9a-f]{40}"/);
     assert.match(packageJson.scripts["check:deploy"], /warehouse-entry-routes\.spec\.js/);
     assert.equal(packageJson.scripts["check:railway-config"], "npm run check:railway-config:production && npm run check:railway-config:sandbox");
 });

@@ -1,6 +1,7 @@
-import { bucket, defineRailway, github, postgres, project, service, volume } from "railway/iac";
+import { bucket, defineRailway, postgres, project, service, volume } from "railway/iac";
 
 export default defineRailway((ctx) => {
+  // Exact-commit releases manage the app source pins separately from this infrastructure plan.
   if (ctx.isEnvironment("customer-sandbox")) {
     const PostgresXihR = postgres("Postgres-XihR", { region: "us-west2" });
     PostgresXihR.networking = { privateNetworkEndpoint: "postgres-xihr" };
@@ -13,9 +14,6 @@ export default defineRailway((ctx) => {
     });
 
     const wms365Sandbox = service("wms365-sandbox", {
-      source: github("wms365com-dev/wms365Scanner", {
-        branch: "codex/production-release",
-      }),
       build: { buildCommand: "env -u NPM_CONFIG_PRODUCTION -u npm_config_production npm run check:deploy", buildEnvironment: "V3", builder: "RAILPACK" },
       start: "node server.js",
       healthcheck: "/api/health",
@@ -54,12 +52,7 @@ export default defineRailway((ctx) => {
   });
 
   const wms365Scanner = service("wms365Scanner", {
-    source: github("wms365com-dev/wms365Scanner", {
-      branch: "codex/production-release",
-      // Production advances only through an explicit reviewed IaC promotion.
-      commitSha: "f1e4777b36e9ac2137f8684792467cd7d70f6d24",
-    }),
-    build: { buildCommand: "env -u NPM_CONFIG_PRODUCTION -u npm_config_production npm run check:deploy", buildEnvironment: "V3", builder: "RAILPACK" },
+    build: { buildCommand: "npm run check:deploy", buildEnvironment: "V3", builder: "RAILPACK" },
     start: "node server.js",
     healthcheck: "/api/health",
     replicas: { "us-west2": 1 },

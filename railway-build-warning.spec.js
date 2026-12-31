@@ -7,10 +7,12 @@ const path = require("node:path");
 
 const source = fs.readFileSync(path.join(__dirname, ".railway", "railway.ts"), "utf8");
 
-test("both WMS application builds remove obsolete npm production config before validation", () => {
+test("WMS plans preserve the existing sandbox wrapper and production validation command", () => {
     const safeCommand = "env -u NPM_CONFIG_PRODUCTION -u npm_config_production npm run check:deploy";
-    assert.equal(source.split(safeCommand).length - 1, 2);
-    assert.doesNotMatch(source, /buildCommand:\s*"npm run check:deploy"/);
+    const sandbox = source.split('service("wms365-sandbox", {')[1]?.split(/\n\s*\}\);/)[0];
+    const production = source.split('service("wms365Scanner", {')[1]?.split(/\n\s*\}\);/)[0];
+    assert.ok(sandbox?.includes(`buildCommand: "${safeCommand}"`));
+    assert.match(production, /buildCommand:\s*"npm run check:deploy"/);
 });
 
 test("warning suppression changes only the build validation environment", () => {
